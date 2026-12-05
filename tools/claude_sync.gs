@@ -1,7 +1,7 @@
 /**
  * Claude連携（正本シートの Apps Script に「Claude連携」という名前で追加する）
- * 1) A票（紙様式）: 受験校リストから、紙のA票と同じ並び（共テ利用10列＋1/24〜2/28（2/25は3枠）＋3月以降2列）で自動作成
- *    - 同じ日に2つ以上ある場合は、紙の記入例どおり近くの空き列に入れ、その列の日付見出しを本当の日付（黒地）に書き換える
+ * 1) A票（紙様式）: 受験校リストから、紙のA票と同じ並び（共テ利用10列＋1/24〜2/28＋3月以降2列）で自動作成
+ *    - 同じ日に2つ以上ある場合は、その日の列を増やして並べる（日付見出しは結合）
  *    - 難易度はランク（MI・M・0〜13・BF）の行に ○（共テ利用）/●（個別）、1行下に（志望順位）。下段に入試科目（配点）12行・模試判定2行
  * 2) Claudeが Drive「受験管理/Claude連携」に置いたデータ（要項データ・アドバイス・Claude提案）をシートへ取り込む
  * 3) 比較表: 要項データを「列＝大学・学部・学科・方式、行＝項目」に並べ替え、リンクは列ごとに1回だけ表示
@@ -26,7 +26,7 @@ function syncNow() {
 }
 
 /* ---------------- A票（紙様式） ---------------- */
-// 塾の紙のA票と同じ並び：共テ利用10列＋1/24〜2/28（2/25は3枠）＋3月以降2列、ランクは MI・M・0〜13・BF
+// 塾の紙のA票と同じ並び：共テ利用10列＋1/24〜2/28（同じ日に複数あれば列を追加）＋3月以降2列、ランクは MI・M・0〜13・BF
 const RANKS = [['MI', 72.5], ['M', 70], ['0', 67.5], ['1', 65], ['2', 62.5], ['3', 60], ['4', 57.5], ['5', 55], ['6', 52.5], ['7', 50], ['8', 47.5], ['9', 45], ['10', 42.5], ['11', 40], ['12', 37.5], ['13', 35], ['BF', -1e9]];
 const SCALE = [[1, '', ''], [2, '90.0', '70'], [2, '80.0', '65'], [2, '70.0', '60'], [2, '60.0', '55'], [2, '50.0', '50'], [2, '40.0', '45'], [2, '30.0', '40'], [2, '(共通テスト得点率)', '(偏差値)']];
 function rankScore(r) {
@@ -37,24 +37,22 @@ function rankScore(r) {
 }
 function rankIndex(v) { if (v < 0) return -1; for (let i = 0; i < RANKS.length; i++) if (v >= RANKS[i][1]) return i; return RANKS.length - 1; }
 
-/** 純粋関数：受験校リストの行 → 列への配置 */
+/** 純粋関数：受験校リストの行 → 列への配置（同じ日に複数あれば、その日の列を増やす） */
 function placeExams(rows, year) {
-  const slots = [];
-  for (let d = new Date(year, 0, 24); d.getMonth() < 2; d.setDate(d.getDate() + 1)) {
-    const n = d.getMonth() === 1 && d.getDate() === 25 ? 3 : 1;
-    for (let k = 0; k < n; k++) slots.push({ d: new Date(d), g: n > 1 ? k : -1, r: null, mv: null });
-  }
-  const same = (a, b) => a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const start = new Date(year, 0, 24), end = new Date(year, 1, 28, 23), key = d => d.getMonth() + '-' + d.getDate();
   const live = rows.filter(r => r[3] && r[20] !== '辞退');
   const kyotsu = live.filter(r => r[1] === '共テ利用').sort((a, b) => (dateNum(a[8]) - dateNum(b[8])) || (num(a[15]) - num(b[15])));
   const other = live.filter(r => r[1] !== '共テ利用').sort((a, b) => (dateNum(a[2]) - dateNum(b[2])) || (num(a[15]) - num(b[15])));
-  const extra = [];
+  const by = {}, extra = [];
   for (const r of other) {
-    const d = r[2] instanceof Date ? r[2] : null; if (!d) { extra.push({ r, d: null }); continue; }
-    const own = slots.findIndex(s => same(s.d, d)); if (own < 0) { extra.push({ r, d }); continue; }
-    let j = slots.findIndex((s, k) => k >= own && same(s.d, d) && !s.r);
-    if (j < 0) for (let q = 1; q < slots.length && j < 0; q++) for (const k of [own + q, own - q]) if (slots[k] && !slots[k].r && slots[k].g < 0) { j = k; break; }
-    if (j < 0) extra.push({ r, d }); else { slots[j].r = r; slots[j].mv = same(slots[j].d, d) ? null : d; }
+    const d = r[2] instanceof Date ? r[2] : null;
+    if (!d || d < start || d > end) { extra.push({ r, d }); continue; }
+    (by[key(d)] = by[key(d)] || []).push(r);
+  }
+  const slots = [];
+  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+    const l = by[key(d)] || [null];
+    l.forEach((r, j) => slots.push({ d: new Date(d), r, first: j === 0, n: l.length }));
   }
   return { kyotsu, slots, extra };
 }
@@ -66,7 +64,7 @@ function buildPaperA() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const src = ss.getSheetByName('受験校リスト');
   const rows = src.getRange(6, 1, 200, 26).getValues();
-  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v3' + JSON.stringify(rows)));
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v4' + JSON.stringify(rows)));
   const props = PropertiesService.getDocumentProperties();
   let sh = ss.getSheetByName(PAPER_SHEET);
   if (sh && props.getProperty('paperHash') === hash) return; // 変更なし
@@ -95,7 +93,7 @@ function buildPaperA() {
   RANKS.forEach((rk, i) => set(R0 + i, 4, rk[0]));
   set(RS, 1, '入試科目（配点）'); set(RJ, 1, '模試判定'); set(RJ, 2, '全統共通テスト'); set(RJ + 1, 2, '全統記述');
   set(HR, C0, '共通テスト利用入試（私立大学）');
-  p.slots.forEach((s, i) => { if (s.g > 0) return; const d = s.mv || s.d; set(HR, D0 + i, ((d.getDate() === 1 || s.mv) ? (d.getMonth() + 1) + '/' : '') + d.getDate() + '\n' + wd[d.getDay()]); });
+  p.slots.forEach((s, i) => { if (s.first) set(HR, D0 + i, (s.d.getDate() === 1 ? (s.d.getMonth() + 1) + '/' : '') + s.d.getDate() + '\n' + wd[s.d.getDay()]); });
   for (let i = 0; i < E; i++) { const d = p.extra[i] && p.extra[i].d; set(HR, X0 + i, d ? (d.getMonth() + 1) + '/' + d.getDate() + '\n' + wd[d.getDay()] : '3/'); }
   const fill = (c, r) => {
     set(RU, c, r[3]); set(RU + 1, c, r[4]); set(RU + 2, c, r[5]); set(RU + 3, c, r[6]); set(RU + 4, c, r[7]);
@@ -126,10 +124,10 @@ function buildPaperA() {
   for (let r = RS; r < RJ; r++) sh.getRange(r, 2, 1, 3).merge();
   sh.getRange(RJ, 1, 2, 1).merge().setVerticalText(true); sh.getRange(RJ, 2, 1, 3).merge(); sh.getRange(RJ + 1, 2, 1, 3).merge();
   sh.getRange(HR, C0, 1, K).merge().setFontWeight('bold');
-  const g = p.slots.findIndex(s => s.g === 0); if (g >= 0) sh.getRange(HR, D0 + g, 1, 3).merge();
+  p.slots.forEach((s, i) => { if (s.first && s.n > 1) sh.getRange(HR, D0 + i, 1, s.n).merge(); });
   sh.getRange(RU, C0, 4, NC - C0 + 1).setVerticalText(true).setVerticalAlignment('top');
   sh.getRange(R0, C0, RANKS.length, NC - C0 + 1).setFontSize(10);
-  p.slots.forEach((s, i) => { const d = s.mv || s.d, c = sh.getRange(HR, D0 + i); if (s.mv) c.setBackground(black).setFontColor(white); else if (d.getDay() === 0) c.setFontColor('#C00000'); else if (d.getDay() === 6) c.setFontColor('#0070C0'); });
+  p.slots.forEach((s, i) => { if (!s.first) return; const c = sh.getRange(HR, D0 + i); if (s.d.getDay() === 0) c.setFontColor('#C00000'); else if (s.d.getDay() === 6) c.setFontColor('#0070C0'); });
   sh.setColumnWidth(1, 22); sh.setColumnWidths(2, 2, 34); sh.setColumnWidth(4, 26); sh.setColumnWidths(C0, NC - C0 + 1, 22);
   sh.setRowHeight(HR, 34); sh.setRowHeights(RU, 3, 100); sh.setRowHeight(RU + 3, 80); sh.setRowHeights(R0, NR - R0 + 1, 18);
   sh.setFrozenRows(HR); sh.setFrozenColumns(4);
