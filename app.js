@@ -186,9 +186,11 @@ function header(title, right = '') {
   const d = new Date();
   $('#top').innerHTML = `<div><p class="date">${d.getMonth() + 1}月${d.getDate()}日（${wd[d.getDay()]}）</p><h1>${esc(title)}</h1></div>${right}`;
 }
+function countTarget() { const p = st.data.profile; return { name: p.カウント名 || '共通テスト', date: p.カウント日 || CFG.EXAM_DATE }; }
 function examCount() {
-  const days = Math.ceil((new Date(CFG.EXAM_DATE + 'T00:00:00') - new Date(ymd(new Date()) + 'T00:00:00')) / 864e5);
-  return days >= 0 ? `<div class="count"><p>共通テストまで</p><b>${days}<span style="font-size:14px">日</span></b></div>` : '';
+  const t = countTarget();
+  const days = Math.ceil((new Date(String(t.date).slice(0, 10) + 'T00:00:00') - new Date(ymd(new Date()) + 'T00:00:00')) / 864e5);
+  return days >= 0 && !isNaN(days) ? `<button class="count plain" onclick="go('settings')" aria-label="カウントダウンの設定"><p>${esc(t.name)}まで</p><b>${days}<span style="font-size:14px">日</span></b></button>` : '';
 }
 function render() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
@@ -254,6 +256,54 @@ function events() {
   }
   return ev.sort((a, b) => a.d - b.d);
 }
+function dkey(s) { return typeof s.date === 'number' ? ymd(serialToDate(s.date)) : String(s.date).slice(0, 10); }
+function byDay() { const m = {}; for (const s of st.data.study) { const k = dkey(s); m[k] = (m[k] || 0) + s.min; } return m; }
+function goalMin() { return (+st.data.profile.目標時間 || 4) * 60; }
+function hmStr(m) { m = Math.round(m); const h = Math.floor(m / 60), r = m % 60; return h ? `${h}時間${r ? r + '分' : ''}` : `${r}分`; }
+function remainText(done, goal) { return done >= goal ? `今日の目標に到達${done > goal ? `（+${hmStr(done - goal)}）` : ''}` : `目標まであと${hmStr(goal - done)}`; }
+function ring(done, goal) {
+  const r = 52, c = 2 * Math.PI * r, f = Math.min(1, done / goal), over = done >= goal;
+  return `<svg class="ring" viewBox="0 0 128 128" aria-hidden="true"><circle cx="64" cy="64" r="${r}" fill="none" stroke="var(--line)" stroke-width="12"/>
+  <circle cx="64" cy="64" r="${r}" fill="none" stroke="${over ? 'var(--ok)' : 'var(--pri)'}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${c * f} ${c}" transform="rotate(-90 64 64)"/>
+  <text x="64" y="62" text-anchor="middle" font-size="24" font-weight="700" fill="var(--ink)">${Math.round(f * 100)}%</text><text x="64" y="84" text-anchor="middle" font-size="12" fill="var(--sub)">目標比</text></svg>`;
+}
+const SUBJ_COLORS = ['#3346D3', '#F97316', '#10B981', '#8B5CF6', '#EAB308', '#EC4899', '#0EA5E9', '#64748B'];
+function weekCard() {
+  const m = byDay(), goal = goalMin(), t = new Date(ymd(new Date()) + 'T00:00:00');
+  const mon = new Date(t); mon.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+  const days = [...Array(7)].map((_, i) => { const d = new Date(mon); d.setDate(mon.getDate() + i); return d; });
+  const vals = days.map(d => m[ymd(d)] || 0), total = vals.reduce((a, b) => a + b, 0);
+  const max = Math.max(goal * 1.25, ...vals), hit = vals.filter(v => v >= goal).length;
+  const W = 300, H = 120, bw = 28, gap = (W - bw * 7) / 7, y = v => H - v / max * H;
+  const bars = days.map((d, i) => { const v = vals[i], x = gap / 2 + i * (bw + gap), fut = d > t, today = +d === +t;
+    return `<rect x="${x}" y="${y(v)}" width="${bw}" height="${H - y(v)}" rx="6" fill="${v >= goal ? 'var(--ok)' : 'var(--pri)'}" opacity="${today ? 1 : .75}"/>
+    <text x="${x + bw / 2}" y="${H + 16}" text-anchor="middle" font-size="11" fill="${today ? 'var(--ink)' : 'var(--sub)'}" font-weight="${today ? 700 : 400}">${wd[d.getDay()]}</text>${fut ? '' : `<text x="${x + bw / 2}" y="${Math.max(10, y(v) - 4)}" text-anchor="middle" font-size="9" fill="var(--sub)">${v ? (v / 60).toFixed(1) : ''}</text>`}`; }).join('');
+  // 科目の内訳（今週）
+  const ws = ymd(mon), sub = {}; for (const s of st.data.study) { const k = dkey(s); if (k >= ws && k <= ymd(t)) sub[s.subj] = (sub[s.subj] || 0) + s.min; }
+  const subs = Object.entries(sub).sort((a, b) => b[1] - a[1]);
+  const seg = subs.map(([n, v], i) => `<i style="width:${v / total * 100}%;background:${SUBJ_COLORS[i % 8]}"></i>`).join('');
+  return `<section class="card"><h2>今週 <small>${hmStr(total)} ／ 目標 ${hmStr(goal * 7)}</small></h2>
+    <svg viewBox="0 0 ${W} ${H + 22}" class="week" aria-label="今週の勉強時間"><line x1="0" x2="${W}" y1="${y(goal)}" y2="${y(goal)}" stroke="var(--sub)" stroke-dasharray="4 4" stroke-width="1"/><text x="${W}" y="${y(goal) - 4}" text-anchor="end" font-size="9" fill="var(--sub)">目標${goal / 60}h</text>${bars}</svg>
+    <div class="row"><span class="muted">目標に届いた日</span><b>${hit}日</b></div>
+    ${subs.length ? `<div class="stack">${seg}</div><div class="legend">${subs.map(([n, v], i) => `<span><i style="background:${SUBJ_COLORS[i % 8]}"></i>${esc(n)} ${hmStr(v)}</span>`).join('')}</div>` : ''}</section>`;
+}
+function heatCard() {
+  const m = byDay(), goal = goalMin(), t = new Date(ymd(new Date()) + 'T00:00:00');
+  const start = new Date(t); start.setDate(t.getDate() - ((t.getDay() + 6) % 7) - 7 * 11);
+  let cells = '', n = 0, monthMin = 0, monthDays = 0; const ym = ymd(t).slice(0, 7);
+  for (let w = 0; w < 12; w++) for (let i = 0; i < 7; i++) {
+    const d = new Date(start); d.setDate(start.getDate() + w * 7 + i); if (d > t) continue;
+    const v = m[ymd(d)] || 0, lv = v === 0 ? 0 : v < goal * .5 ? 1 : v < goal ? 2 : 3;
+    cells += `<rect x="${w * 22}" y="${i * 22}" width="18" height="18" rx="4" class="h${lv}"><title>${md(d)} ${hmStr(v)}</title></rect>`;
+  }
+  for (const [k, v] of Object.entries(m)) if (k.startsWith(ym)) { monthMin += v; if (v > 0) monthDays++; }
+  const all = Object.values(m).reduce((a, b) => a + b, 0);
+  return `<section class="card"><h2>積み上げ <small>直近12週</small></h2>
+    <svg viewBox="0 0 262 152" class="heat">${cells}</svg>
+    <div class="legend"><span><i class="h0"></i>なし</span><span><i class="h1"></i>目標の半分未満</span><span><i class="h2"></i>半分以上</span><span><i class="h3"></i>目標到達</span></div>
+    <div class="row"><span class="muted">今月</span><b>${hmStr(monthMin)}（${monthDays}日）</b></div>
+    <div class="row"><span class="muted">記録開始からの合計</span><b>${hmStr(all)}</b></div></section>`;
+}
 function todayMin() { const t = ymd(new Date()); return st.data.study.filter(s => String(s.date) === t || (typeof s.date === 'number' && ymd(serialToDate(s.date)) === t)).reduce((a, s) => a + s.min, 0); }
 
 function renderHome() {
@@ -266,9 +316,10 @@ function renderHome() {
   const kindCls = k => k === '出願締切' || k === '手続締切' ? 'warn' : k === '試験' ? '' : 'gray';
   $('#view').innerHTML = `
   <section class="card"><h2>今日の勉強 <small>目標 ${goal / 60}時間</small></h2>
-    <div class="big">${Math.floor(done / 60)}<small style="font-size:16px">時間</small>${done % 60}<small style="font-size:16px">分</small></div>
-    <div class="bar"><i style="width:${Math.min(100, done / goal * 100)}%"></i></div>
-    <div style="display:flex;gap:8px;margin-top:12px"><button style="flex:1" onclick="go('focus')">勉強を始める</button></div></section>
+    <div class="today">${ring(done, goal)}<div><div class="big" style="text-align:left;margin:0">${Math.floor(done / 60)}<small style="font-size:16px">時間</small>${done % 60}<small style="font-size:16px">分</small></div>
+    <p class="remain ${done >= goal ? 'ok' : ''}">${remainText(done, goal)}</p></div></div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button style="flex:1" onclick="go('focus')">${session() ? '計測中の画面へ' : '勉強を始める'}</button></div></section>
+  ${weekCard()}${heatCard()}
   <section class="card"><h2>近い予定 <small><a href="#" onclick="go('cal');return false">すべて</a></small></h2>
     ${up.length ? up.map(e => `<div class="row"><div><span class="badge ${kindCls(e.k)}">${e.k}</span> ${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''}</div><b style="white-space:nowrap">${md(e.d)}</b></div>`).join('') : '<p class="muted">受験校リストに日程を入れると、ここに表示されます。</p>'}</section>
   ${a ? `<section class="card"><h2>${esc(a.theme || 'ヒント')} <small>確認済み ${esc(a.checked)}</small></h2><p style="margin:0 0 8px">${esc(a.body)}</p>
@@ -348,7 +399,7 @@ function renderFocus() {
   const subs = (st.data.profile.受講科目 || SUBJECTS.join('、')).split('、').filter(Boolean);
   $('#view').innerHTML = `
   <section class="card"><h2>勉強時間の記録</h2>
-    ${run ? `<p class="muted" style="text-align:center;margin:0">${esc(run.subj)}</p><div class="big" id="sw">--:--</div><button style="width:100%" onclick="stopStudy()">終了して記録</button><button class="plain" style="width:100%" onclick="localStorage.removeItem('jn_run');render()">取り消す</button>`
+    ${run ? `<p class="muted" style="text-align:center;margin:0">${esc(run.subj)}</p><div class="big" id="sw">--:--</div><p class="muted" id="live" style="text-align:center;margin:0 0 10px"></p><button style="width:100%" onclick="stopStudy()">終了して記録</button><button class="plain" style="width:100%" onclick="localStorage.removeItem('jn_run');render()">取り消す</button>`
     : `<label>科目</label><select id="subj">${subs.map(s => `<option>${esc(s)}</option>`).join('')}</select><button style="width:100%;margin-top:12px" onclick="startStudy()">スタート</button>`}
     <p class="muted">アプリを閉じても計測は続きます。終了時にシートの「勉強記録」へ保存します。</p></section>
   <section class="card"><h2>模試タイマー <small>共通テストの試験時間</small></h2>
@@ -356,7 +407,9 @@ function renderFocus() {
     : `<div class="grid2">${MOSHI.map(([n, m]) => `<button class="ghost" onclick="startExam('${n}',${m})">${n}<br><small>${m}分</small></button>`).join('')}</div>`}</section>
   <section class="card"><h2>集中音</h2><div class="chips">${NOISES.map(([n, k]) => `<button class="chip ${st.noise === k ? 'on' : ''}" onclick="toggleNoise('${k}')">${n}ノイズ</button>`).join('')}</div>
     <p class="muted">端末内で生成した音を再生します（通信量なし）。他のアプリに切り替えても再生を続けます。</p></section>
-  <section class="card"><h2>最近の記録</h2>${st.data.study.slice(-5).reverse().map(s => `<div class="row"><div>${esc(s.subj)} <span class="muted">${esc(s.kind)}</span></div><span>${typeof s.date === 'number' ? md(serialToDate(s.date)) : esc(s.date)} ${s.min}分</span></div>`).join('') || '<p class="muted">まだ記録がありません。</p>'}</section>`;
+  <section class="card"><h2>今日 <small>${hmStr(todayMin())} ／ 目標 ${hmStr(goalMin())}</small></h2><div class="bar"><i style="width:${Math.min(100, todayMin() / goalMin() * 100)}%"></i></div>
+    <p class="muted" style="margin:8px 0 0">${remainText(todayMin(), goalMin())}。週・月の積み上げは「ホーム」で見られます。</p>
+    <details><summary class="muted">記録の一覧（直近10件）</summary>${st.data.study.slice(-10).reverse().map(s => `<div class="row"><div>${esc(s.subj)} <span class="muted">${esc(s.kind)}</span></div><span>${md(new Date(dkey(s) + 'T00:00:00'))} ${s.min}分</span></div>`).join('') || '<p class="muted">まだ記録がありません。</p>'}</details></section>`;
   tick();
 }
 function startStudy() { save('jn_run', { subj: $('#subj').value, t: Date.now() }); wake(true); render(); }
@@ -366,7 +419,7 @@ function stopStudy() {
   if (min < 1) { toast('1分未満のため記録しませんでした'); return render(); }
   const s = new Date(run.t);
   enqueue({ type: 'study', rec: { id: uid(), date: ymd(s), start: hm(s), min, subj: run.subj, kind: '学習', memo: '' }, target: '勉強記録', summary: `${run.subj} ${min}分` });
-  toast(`${run.subj} ${min}分を記録しました`);
+  toast(`${run.subj} ${min}分を記録しました。${remainText(todayMin(), goalMin())}`);
 }
 function startExam(name, m) { save(LS.exam, { name, end: Date.now() + m * 6e4, m }); wake(true); render(); }
 function endExam(done) {
@@ -379,7 +432,7 @@ function tick() {
   clearTimeout(tickH);
   const run = session(), ex = load(LS.exam, null);
   const f = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ':' : ''}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
-  if (run && $('#sw')) $('#sw').textContent = f(Date.now() - run.t);
+  if (run && $('#sw')) { $('#sw').textContent = f(Date.now() - run.t); const d = todayMin() + Math.floor((Date.now() - run.t) / 6e4); if ($('#live')) $('#live').textContent = `今日 ${hmStr(d)}・${remainText(d, goalMin())}`; }
   if (ex && $('#cd')) { const left = ex.end - Date.now(); $('#cd').textContent = f(left); if (left <= 0) return endExam(true); }
   if ((run || ex) && st.tab === 'focus') tickH = setTimeout(tick, 500);
 }
@@ -415,6 +468,11 @@ function renderSettings() {
   header('保存状況と設定');
   const b = st.data.backup, sheetUrl = `https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit`;
   $('#view').innerHTML = `
+  <section class="card"><h2>カウントダウンと目標</h2>
+    <label>右上に表示する名前</label><input id="cdName" value="${esc(countTarget().name)}" placeholder="例：共通テスト／第一志望の試験">
+    <label>日付</label><input id="cdDate" type="date" value="${esc(String(countTarget().date).slice(0, 10))}">
+    <label>1日の勉強時間の目標</label><select id="cdGoal">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(h => `<option ${h === goalMin() / 60 ? 'selected' : ''} value="${h}">${h}時間</option>`).join('')}</select>
+    <div style="display:flex;gap:8px;margin-top:12px"><button style="flex:1" onclick="saveCount()">保存</button><button class="ghost" onclick="$('#cdName').value='共通テスト';$('#cdDate').value=CFG.EXAM_DATE">共通テストに戻す</button></div></section>
   <section class="card"><h2>データの保存先</h2>
     <div class="row"><span>正本（Googleシート）</span><a href="${sheetUrl}" target="_blank" rel="noopener">開く</a></div>
     <div class="row"><span>最終読み込み</span><span>${esc(st.meta.lastRead || '—')}</span></div>
@@ -431,6 +489,11 @@ function renderSettings() {
   <section class="card"><h2>登録内容</h2>${['受講科目', '共テ科目', '志望系統', '志望校', '目標時間', '登録日', '更新日'].map(k => `<div class="row"><span class="muted">${k}</span><span style="text-align:right">${esc(st.data.profile[k] || '—')}</span></div>`).join('')}<button class="ghost" onclick="editProfile()">変更する</button></section>
   ${localStorage.getItem('jn_viewer') ? `<section class="card"><h2>保護者の閲覧モード</h2><p class="muted">「はじめの設定」を飛ばして表示しています。本人が設定するとその内容が表示されます。</p><button class="ghost" onclick="localStorage.removeItem('jn_viewer');render()">閲覧モードをやめる</button></section>` : ''}
   <section class="card"><button class="plain" onclick="go('home')">‹ ホームへ戻る</button></section>`;
+}
+function saveCount() {
+  const name = $('#cdName').value.trim() || '共通テスト', date = $('#cdDate').value || CFG.EXAM_DATE, goal = $('#cdGoal').value;
+  enqueue({ type: 'profile', profile: { ...st.data.profile, カウント名: name, カウント日: date, 目標時間: goal, 更新日: ymd(new Date()) }, target: 'プロフィール', summary: `カウントダウン・目標を変更（${name} ${date}／${goal}時間）` });
+  toast('保存しました');
 }
 function go(t) { st.tab = t; localStorage.setItem(LS.tab, t); window.scrollTo(0, 0); render(); }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => go(b.dataset.tab));
