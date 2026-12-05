@@ -426,6 +426,48 @@ function toggleProc(i) {
 function setDecided(row) { enqueue({ type: 'status', row, state: '確定', target: '受験校リスト', summary: `${row}行目を確定` }); toast('決定にしました'); }
 function schoolName(x) { return `${x[3]} ${x[4] || ''}${x[5] ? ' ' + x[5] : ''}`; }
 
+/* ---------- 塾提出A票（紙の様式を再現） ---------- */
+const RANKS_A = [['MI', 72.5], ['M', 70], ['0', 67.5], ['1', 65], ['2', 62.5], ['3', 60], ['4', 57.5], ['5', 55], ['6', 52.5], ['7', 50], ['8以下', -1e9]];
+const A_SUBJ = [['外国語', ['英語R', '英語L']], ['数学', ['数学IA', '数学IIBC']], ['国語', ['現代文', '古文', '漢文']], ['情報', ['情報I']],
+  ['地歴公民', ['日本史', '世界史', '地理', '公共', '倫理', '政治・経済']], ['理科', ['物理基礎', '化学基礎', '生物基礎', '地学基礎']]];
+function placeA() {
+  const year = +CFG.TARGET_YEAR, start = new Date(year, 0, 25), days = 35;
+  const live = st.data.schools.filter(o => o.x[20] !== '辞退').map(o => o.x);
+  const n = v => v === '' || v == null || isNaN(v) ? 999 : +v, dn = v => { const d = serialToDate(v); return d ? +d : 9e15; };
+  const kyotsu = live.filter(x => x[1] === '共テ利用').sort((a, b) => dn(a[8]) - dn(b[8]) || n(a[15]) - n(b[15]));
+  const other = live.filter(x => x[1] !== '共テ利用').sort((a, b) => dn(a[2]) - dn(b[2]) || n(a[15]) - n(b[15]));
+  const slots = Array(days).fill(null), extra = [];
+  for (const x of other) {
+    const d = serialToDate(x[2]), i = d ? Math.round((d - start) / 864e5) : -1;
+    if (i < 0 || i >= days) { extra.push({ x }); continue; }
+    let j = -1; for (let k = i; k < days; k++) if (!slots[k]) { j = k; break; }
+    if (j < 0) for (let k = i - 1; k >= 0; k--) if (!slots[k]) { j = k; break; }
+    if (j < 0) extra.push({ x, shifted: true }); else slots[j] = { x, shifted: j !== i };
+  }
+  return { kyotsu, slots, extra, start, days };
+}
+function paperA() {
+  const p = placeA(), K = Math.max(10, p.kyotsu.length), E = Math.max(2, p.extra.length), dd = v => { const d = serialToDate(v); return d ? `${d.getMonth() + 1}/${d.getDate()}` : ''; };
+  const cols = [...Array(K)].map((_, i) => ({ kind: 'k', x: p.kyotsu[i] })).concat(p.slots.map((s, i) => { const d = new Date(p.start); d.setDate(d.getDate() + i); return { kind: 'd', d, x: s && s.x, shifted: s && s.shifted }; }), [...Array(E)].map((_, i) => ({ kind: 'e', x: p.extra[i] && p.extra[i].x })));
+  const tent = c => c.x && isTent(c.x) ? ' tentc' : '';
+  const head = cols.map((c, i) => c.kind === 'k' ? (i === 0 ? `<th class="kh" colspan="${K}">共通テスト利用入試<br>（私立大学）</th>` : '') : c.kind === 'd' ? `<th class="dh ${c.d.getDay() === 0 ? 'sun' : c.d.getDay() === 6 ? 'sat' : ''}">${c.d.getDate() === 1 || c.d.getDate() === 25 && c.d.getMonth() === 0 ? `<i>${c.d.getMonth() + 1}/</i>` : ''}${c.d.getDate()}<br><small>${wd[c.d.getDay()]}</small></th>` : (c === cols[K + p.days] ? `<th class="dh" colspan="${E}">3月以降<br>その他</th>` : '')).join('');
+  const row = (label, f, cls = '') => `<tr class="${cls}"><th class="rl" colspan="2">${label}</th>${cols.map(c => `<td class="${tent(c)}">${c.x ? f(c) : ''}</td>`).join('')}</tr>`;
+  const vt = s => `<span class="vt">${esc(s || '')}</span>`;
+  const score = x => { const v = x[12] !== '' && x[12] != null ? +x[12] : x[13] !== '' && x[13] != null ? (+x[13] + 50) / 2 : NaN; if (isNaN(v) || !v) return -1; return RANKS_A.findIndex(r => v >= r[1]); };
+  const rankRows = RANKS_A.map(([r], ri) => `<tr class="rk">${ri === 0 ? `<th class="rl rk0" rowspan="${RANKS_A.length}"><span class="vt">難易度</span></th>` : ''}<th class="rn">${r}</th>${cols.map(c => `<td class="${tent(c)}">${c.x && score(c.x) === ri ? `<b class="mk">${c.x[1] === '共テ利用' ? '○' : '●'}${c.x[15] ? `<sup>${esc(c.x[15])}</sup>` : ''}</b>` : ''}</td>`).join('')}</tr>`).join('');
+  const prof = st.data.profile, kt = (prof.共テ科目 || ''), jk = (prof.受講科目 || '');
+  const has = (s, list) => list.split('、').some(v => v && (v.includes(s) || s.includes(v)));
+  const subj = `<table class="ap-subj"><tr><th>教科</th><th>科目</th><th>共テ</th><th>2次・一般</th></tr>${A_SUBJ.map(([g, l]) => l.map((v, i) => `<tr>${i ? '' : `<th rowspan="${l.length}" class="g">${g}</th>`}<td class="s">${v}</td><td>${has(v, kt) ? '○' : ''}</td><td>${has(v, jk) ? '○' : ''}</td></tr>`).join('')).join('')}</table>`;
+  return `<section class="card apaper"><div class="ap-top"><div><b>${CFG.TARGET_YEAR}年度</b>（A票）<span class="ap-title">受験予定カレンダー</span></div><div class="ap-due">提出締切日：12月15日（火）</div></div>
+  <div class="ap-body"><div class="ap-left"><div class="ap-sec"><div class="ap-h">学習科目</div>${subj}</div><div class="ap-sec"><div class="ap-h">英語外部資格スコア</div><table class="ap-blank"><tr><th>試験名</th><th>取得年月</th><th>合否</th><th>総合</th><th>R</th><th>L</th><th>W</th><th>S</th></tr><tr>${'<td></td>'.repeat(8)}</tr><tr>${'<td></td>'.repeat(8)}</tr></table>
+  <div class="ap-h">模試成績</div><table class="ap-blank"><tr><th>模試名</th><th>総合1</th><th>総合2</th><th>得点率</th></tr><tr>${'<td></td>'.repeat(4)}</tr><tr>${'<td></td>'.repeat(4)}</tr></table></div></div>
+  <div class="ap-grid"><table class="ap-t"><tr><th class="rl blk" colspan="2">試験日</th>${head}</tr>
+  ${row('実施日', c => c.shifted ? dd(c.x[2]) : '', 'small')}
+  ${row('大学名', c => vt(c.x[3]), 'tall blk')}${row('学部', c => vt(c.x[4]), 'tall blk')}${row('学科', c => vt(c.x[5]), 'tall blk')}${row('方式', c => vt(c.x[6]), 'mid blk')}
+  ${row('地方試験地', c => esc(c.x[7] || ''), 'small')}${row('出願締切日', c => dd(c.x[8]), 'small')}${row('合格発表日', c => dd(c.x[10]), 'small')}${row('入学手続締切日', c => dd(c.x[11]), 'small')}
+  ${rankRows}</table></div></div></section>`;
+}
+
 /* ---------- カレンダー（月・週・行・A票） ---------- */
 function evLine(e, withDate) { // 種別バッジ（幅をそろえて左寄せ）｜名前｜あと○日（右寄せ）
   return `<div class="evl ${withDate ? '' : 'nod'} ${e.tent ? 'tentrow' : ''}">${withDate ? `<span class="evd"><span>${e.d.getMonth() + 1}/</span><b>${e.d.getDate()}</b><small>${wd[e.d.getDay()]}</small></span>` : ''}<span class="badge kb ${e.k.includes('締切') ? 'warn' : e.k === '試験' ? '' : 'gray'} ${e.tent ? 'tentb' : ''}">${e.k}${e.tent ? '<small>仮</small>' : ''}</span><span class="evn">${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''}</span><span class="evr">${limTag(e.d)}</span></div>`;
@@ -438,7 +480,7 @@ function dayRow(x, ev, t0, showMonth) { // 1日＝1行。日付と1件目を上�
 function renderCal() {
   header('カレンダー', examCount());
   const ev = events(), t0 = today0();
-  const seg = `<div class="seg">${[['month', '月'], ['week', '週'], ['row', '行'], ['ahyo', 'A票']].map(([k, n]) => `<button class="${calView === k ? 'on' : ''}" onclick="calView='${k}';localStorage.setItem('jn_calview','${k}');render()">${n}</button>`).join('')}</div>`;
+  const seg = `<div class="seg">${[['month', '月'], ['week', '週'], ['row', '予定一覧'], ['ahyo', '塾提出A票']].map(([k, n]) => `<button class="${calView === k ? 'on' : ''}" onclick="calView='${k}';localStorage.setItem('jn_calview','${k}');render()">${n}</button>`).join('')}</div>`;
   const badge = e => `<span class="badge ${e.k.includes('締切') ? 'warn' : e.k === '試験' ? '' : 'gray'}">${e.k}</span>${e.tent ? ' <span class="badge gray">仮</span>' : ''}`;
   const evRow = e => `<div class="row ${e.tent ? 'tentrow' : ''}" style="${e.d < t0 ? 'opacity:.45' : ''}"><div>${badge(e)} ${esc(e.name)} <span class="muted">${esc(e.sub)}</span></div><div style="text-align:right;white-space:nowrap"><b>${md(e.d)}</b><br>${limTag(e.d)}</div></div>`;
   const empty = '<section class="card"><p class="muted">まだ日程がありません。受験校リスト（シート）に入力すると表示されます。</p></section>';
@@ -465,6 +507,8 @@ function renderCal() {
     const days = [...new Set(ev.filter(e => e.d >= t0).map(e => +e.d))].sort((x, y) => x - y);
     let prevM = -1;
     body = days.length ? `<section class="card daylist">${days.map(v => { const d = new Date(v), first = d.getMonth() !== prevM; prevM = d.getMonth(); return dayRow(d, ev, t0, first); }).join('')}</section>` : empty;
+  } else if (window.matchMedia('(min-width:768px)').matches) {
+    body = paperA();
   } else {
     const cols = st.data.schools.filter(o => o.x[20] !== '辞退' && serialToDate(o.x[2])).map(o => ({ x: o.x, d: serialToDate(o.x[2]) })).sort((a, b) => a.d - b.d);
     const tc = c => isTent(c.x) ? ' class="tentc"' : '';

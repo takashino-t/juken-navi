@@ -25,7 +25,7 @@ label{font-size:13px;color:var(--sub);display:block;margin:10px 0 4px}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:99px;padding:8px 14px;font-weight:500}
 .chip.on{background:var(--pri);border-color:var(--pri);color:#fff}
-#tabs{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+#tabs{position:fixed;z-index:20;left:0;right:0;bottom:0;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
 #tabs button{background:transparent;color:var(--sub);font-size:11px;font-weight:500;padding:4px 6px;display:flex;flex-direction:column;align-items:center;gap:2px;border-radius:10px}
 #tabs .ic{font-size:18px}
 #tabs button.on{color:var(--pri)}
@@ -156,3 +156,22 @@ table.ahyo th,table.ahyo td{min-width:76px;text-align:center}table.ahyo .tentc{b
 button.xs{font-size:11px;padding:2px 6px}
 .sw{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0;color:var(--ink);font-size:15px}.sw input{width:22px;height:22px;flex:none}
 #view.cal-row,#view.cal-week{display:block}#view.cal-row>.seg,#view.cal-week>.seg{margin-bottom:12px}
+/* 塾提出A票（紙の様式） */
+.apaper{padding:14px}.ap-top{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid var(--ink);padding-bottom:6px;margin-bottom:10px;gap:12px;flex-wrap:wrap}
+.ap-title{font-size:22px;font-weight:700;margin-left:12px}.ap-due{font-size:13px;font-weight:700;text-decoration:underline}
+.ap-body{display:grid;grid-template-columns:230px minmax(0,1fr);gap:10px;align-items:start}
+.ap-h{background:var(--ink);color:var(--card);font-size:12px;font-weight:700;padding:4px 8px;margin-top:8px}.ap-h:first-child{margin-top:0}
+.ap-left table{border-collapse:collapse;width:100%;font-size:11px}.ap-left th,.ap-left td{border:1px solid var(--ink);padding:2px;text-align:center;height:20px}
+.ap-subj th.g{width:52px;font-size:10px}.ap-subj td.s{text-align:left;padding-left:6px}.ap-left th,.ap-left td{height:18px}.ap-cap{font-size:10px;color:var(--sub);margin:2px 0 0}
+.ap-grid{overflow-x:auto;-webkit-overflow-scrolling:touch;border:2px solid var(--ink)}
+.ap-t{border-collapse:collapse;font-size:11px;table-layout:fixed}.ap-t th,.ap-t td{border:1px solid #9AA0AC;padding:1px;text-align:center;width:26px;min-width:26px;vertical-align:top}
+.ap-t th.rl{width:84px;min-width:84px;font-size:10.5px;background:var(--card);position:sticky;left:0;z-index:1;border-right:2px solid var(--ink);vertical-align:middle;white-space:nowrap}.ap-t th.rk0{width:30px;min-width:30px}.ap-t th.blk,.ap-t tr.blk th.rl{background:var(--ink);color:var(--card)}
+.ap-t th.rn{width:54px;min-width:54px;font-size:10px;position:sticky;left:30px;vertical-align:middle;border-right:2px solid var(--ink);z-index:1;background:var(--card)}
+.ap-t tr.rk th.rl{left:0}.ap-t tr:not(.rk) th.rl{}
+.ap-t .kh{font-size:11px;vertical-align:middle;background:var(--pri-bg)}.ap-t .dh{font-size:10px;line-height:1.2;vertical-align:bottom;padding:3px 0}.ap-t .dh i{font-style:normal;display:block;color:var(--pri2);font-weight:700}.ap-t .dh small{font-size:9px}
+.ap-t .dh.sat{color:var(--pri)}.ap-t .dh.sun{color:var(--bad)}
+.ap-t tr.tall td{height:118px;overflow:hidden}.ap-t tr.mid td{height:84px}.ap-t tr.small td{height:22px;font-size:9.5px;vertical-align:middle;white-space:nowrap;overflow:hidden}
+.ap-t .vt{display:block;width:1.1em;margin:0 auto;word-break:break-all;overflow-wrap:anywhere;line-height:1.08;font-size:11px;text-align:center;max-height:112px;overflow:hidden;padding-top:2px}.ap-t tr.mid .vt{max-height:80px}
+.ap-t tr.rk td{height:20px;vertical-align:middle}.ap-t td.tentc{background:repeating-linear-gradient(135deg,transparent 0 4px,rgba(143,152,199,.18) 4px 6px);color:var(--sub)}
+.mk{font-size:13px}.mk sup{font-size:8px}
+@media (max-width:1099px){.ap-body{grid-template-columns:minmax(0,1fr)}.ap-left{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}}
