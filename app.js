@@ -335,7 +335,7 @@ function mountainCard(extraMin = 0) {
   const trail = c.m[2].slice(0, c.m[2].findIndex(p => p[1] <= py) + 0).map(([x, y]) => `${x / 100 * W},${y / 100 * H}`).join(' ');
   const done = [...Array(c.i)].map((_, k) => MOUNTAINS[k % MOUNTAINS.length]), todayTop = c.i - b.i;
   const range = done.slice(-8), maxH = Math.max(...range.map(m => m[1]), 1);
-  return `<section class="card mtn"><h2>${esc(c.name)} <small>${c.height.toLocaleString()}m${c.round > 1 ? '・' + c.round + '周目' : ''}</small></h2>
+  return `<section class="card mtn"><h2>山登り <small>${esc(c.name)} ${c.height.toLocaleString()}m${c.round > 1 ? '・' + c.round + '周目' : ''}<button class="plain xs" onclick="localStorage.setItem('jn_mtn','0');render()">非表示</button></small></h2>
   <svg viewBox="0 0 ${W} ${H}" aria-label="${esc(c.name)} ${c.stage}合目"><rect width="${W}" height="${H}" rx="14" fill="var(--sky)"/>${mtnSVG(c.m, W, H)}
   <polyline points="${trail} ${X},${Y}" fill="none" stroke="#FB923C" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 6"/>
   <circle cx="${X}" cy="${Y}" r="8" fill="#FB923C" stroke="#fff" stroke-width="3"/><text x="${X + (px > 60 ? -14 : 14)}" y="${Y + 5}" text-anchor="${px > 60 ? 'end' : 'start'}" font-size="13" font-weight="700" fill="#fff" stroke="#0006" stroke-width="3" paint-order="stroke">${c.stage}合目 ${c.alt.toLocaleString()}m</text></svg>
@@ -391,7 +391,7 @@ function renderHome() {
     <div class="today">${ring(done, goal)}<div><div class="big" style="text-align:left;margin:0">${Math.floor(done / 60)}<small style="font-size:16px">時間</small>${done % 60}<small style="font-size:16px">分</small></div>
     <p class="remain ${done >= goal ? 'ok' : ''}">${remainText(done, goal)}</p></div></div>
     <div style="display:flex;gap:8px;margin-top:12px"><button style="flex:1" onclick="go('focus')">${session() ? '計測中の画面へ' : '勉強を始める'}</button></div></section>
-  ${mountainCard()}${stackCard()}
+  ${localStorage.getItem('jn_mtn') === '1' ? mountainCard() : ''}${stackCard()}
   <section class="card"><h2>近い予定 <small><a href="#" onclick="go('cal');return false">すべて</a></small></h2>
     ${up.length ? up.map(e => evLine(e, true)).join('') : '<p class="muted">受験校リストに日程を入れると、ここに表示されます。</p>'}</section>
   ${a ? `<section class="card"><h2>${esc(a.theme || 'ヒント')} <small>確認済み ${esc(a.checked)}</small></h2><p style="margin:0 0 8px">${esc(a.body)}</p>
@@ -431,6 +431,10 @@ function evLine(e, withDate) { // 種別バッジ（幅をそろえて左寄せ�
   return `<div class="evl ${withDate ? '' : 'nod'} ${e.tent ? 'tentrow' : ''}">${withDate ? `<span class="evd"><span>${e.d.getMonth() + 1}/</span><b>${e.d.getDate()}</b><small>${wd[e.d.getDay()]}</small></span>` : ''}<span class="badge kb ${e.k.includes('締切') ? 'warn' : e.k === '試験' ? '' : 'gray'} ${e.tent ? 'tentb' : ''}">${e.k}${e.tent ? '<small>仮</small>' : ''}</span><span class="evn">${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''}</span><span class="evr">${limTag(e.d)}</span></div>`;
 }
 let calView = localStorage.getItem('jn_calview') || 'row', calM = null, calW = null;
+function dayRow(x, ev, t0, showMonth) { // 1日＝1行。日付と1件目を上でそろえ、同じ日の予定は下に並べる
+  const es = ev.filter(e => +e.d === +x), dw = x.getDay(), hol = dw === 0 ? 'sun' : dw === 6 ? 'sat' : '';
+  return `<div class="wday ${+x === +t0 ? 'tdrow' : ''} ${es.length ? '' : 'empty'} ${dw === 1 ? 'mon' : ''}"><span class="wdn ${hol}">${showMonth || x.getDate() === 1 ? `<em>${x.getMonth() + 1}月</em>` : ''}<b>${x.getDate()}</b><small>${wd[dw]}</small></span><div class="wev">${es.map(e => evLine(e)).join('')}</div></div>`;
+}
 function renderCal() {
   header('カレンダー', examCount());
   const ev = events(), t0 = today0();
@@ -447,23 +451,20 @@ function renderCal() {
     let g = [...'月火水木金土日'].map((d, i) => `<div class="h ${i === 5 ? 'sat' : i === 6 ? 'sun' : ''}">${d}</div>`).join('') + '<div class="pad"></div>'.repeat(first);
     for (let d = 1; d <= last; d++) {
       const es = inM.filter(e => e.d.getDate() === d), dow = new Date(y, m, d).getDay(), isT = +new Date(y, m, d) === +t0;
-      g += `<div class="mc ${isT ? 'td' : ''}"><span class="mn ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}">${d}</span>${es.map(e => `<span class="me ${e.k === '試験' ? 'k-ex' : e.k.includes('締切') ? 'k-dl' : 'k-ot'} ${e.tent ? 'tentb' : ''}"><i>${e.k === '試験' ? '試' : e.k === '出願締切' ? '出' : e.k === '合格発表' ? '発' : '手'}</i><em>${esc(e.x[3].replace(/大学$/, ''))}</em></span>`).join('')}</div>`;
+      g += `<div class="mc ${isT ? 'td' : ''}"><span class="mn ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}">${d}</span>${es.slice(0, 3).map(e => `<span class="me ${e.k === '試験' ? 'k-ex' : e.k.includes('締切') ? 'k-dl' : 'k-ot'} ${e.tent ? 'tentb' : ''}"><i>${e.k === '試験' ? '試' : e.k === '出願締切' ? '出' : e.k === '合格発表' ? '発' : '手'}</i><em>${esc(e.x[3].replace(/大学$/, ''))}</em></span>`).join('')}${es.length > 3 ? `<span class="more">+${es.length - 3}</span>` : ''}</div>`;
     }
     body = `<section class="card mcard"><h2><button class="plain" onclick="calM=new Date(${y},${m - 1},1);render()">‹</button>${y}年${m + 1}月<button class="plain" onclick="calM=new Date(${y},${m + 1},1);render()">›</button></h2><div class="month">${g}</div></section>
       <section class="card mlist">${inM.length ? inM.map(e => evLine(e, true)).join('') : '<p class="muted">予定なし</p>'}</section>`;
   } else if (calView === 'week') { // 月曜始まりで日付を途切れさせずに連続表示
     const mon = new Date(t0); mon.setDate(t0.getDate() - ((t0.getDay() + 6) % 7));
     const lastD = ev.reduce((m, e) => e.d > m ? e.d : m, t0), end = new Date(Math.max(+lastD, +t0 + 27 * 864e5)); end.setDate(end.getDate() + (7 - end.getDay()) % 7);
-    const cell = x => { const es = ev.filter(e => +e.d === +x), dw = x.getDay(), hol = dw === 0 ? 'sun' : dw === 6 ? 'sat' : '';
-      return `<div class="wday ${+x === +t0 ? 'tdrow' : ''} ${es.length ? '' : 'empty'} ${dw === 1 ? 'mon' : ''}"><span class="wdn ${hol}">${x.getDate() === 1 || +x === +mon ? `<em>${x.getMonth() + 1}月</em>` : ''}<b>${x.getDate()}</b><small>${wd[dw]}</small></span><div class="wev">${es.map(e => evLine(e)).join('')}</div></div>`; };
     let rows = '', d = new Date(mon);
-    while (d <= end) { const days = [...Array(7)].map((_, i) => { const x = new Date(d); x.setDate(d.getDate() + i); return x; }); rows += `<div class="wrow">${days.map(cell).join('')}</div>`; d.setDate(d.getDate() + 7); }
-    body = `<section class="card weeklist"><div class="whead">${[...'月火水木金土日'].map(x => `<span>${x}</span>`).join('')}</div>${rows}</section>`;
-  } else if (calView === 'row') {
-    const sch = st.data.schools.filter(o => o.x[20] !== '辞退').map(o => ({ o, ex: serialToDate(o.x[2]), ps: procState(o.x) })).sort((a, b) => (a.ex || 9e15) - (b.ex || 9e15));
-    body = sch.length ? sch.map(({ o, ex, ps }) => { const x = o.x, tent = isTent(x);
-      return `<section class="card ${tent ? 'tent' : ''}" onclick="st.procOf='${esc(skey(x))}';planView='list';go('plan')"><div class="row"><div>${tent ? '<span class="badge gray">仮</span> ' : ''}<b>${esc(schoolName(x))}</b><br><span class="muted">${esc(x[6] || x[1] || '')}　試験 ${ex ? md(ex) : '未定'}</span></div>
-      <div style="text-align:right">${ex ? limTag(ex) : ''}<br>${!tent && ps.next && ps.next.due ? limTag(ps.next.due, ps.next.item.replace(/（.*）/, '') + ' ') : tent ? '<span class="muted">未決定</span>' : ''}</div></div></section>`; }).join('') : empty;
+    while (d <= end) { rows += dayRow(new Date(d), ev, t0, +d === +mon); d.setDate(d.getDate() + 1); }
+    body = `<section class="card daylist">${rows}</section>`;
+  } else if (calView === 'row') { // 予定のある日だけ
+    const days = [...new Set(ev.filter(e => e.d >= t0).map(e => +e.d))].sort((x, y) => x - y);
+    let prevM = -1;
+    body = days.length ? `<section class="card daylist">${days.map(v => { const d = new Date(v), first = d.getMonth() !== prevM; prevM = d.getMonth(); return dayRow(d, ev, t0, first); }).join('')}</section>` : empty;
   } else {
     const cols = st.data.schools.filter(o => o.x[20] !== '辞退' && serialToDate(o.x[2])).map(o => ({ x: o.x, d: serialToDate(o.x[2]) })).sort((a, b) => a.d - b.d);
     const tc = c => isTent(c.x) ? ' class="tentc"' : '';
@@ -593,7 +594,7 @@ function tick() {
   clearTimeout(tickH);
   const run = session(), ex = load(LS.exam, null);
   const f = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ':' : ''}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
-  if (run && $('#sw')) { $('#sw').textContent = f(Date.now() - run.t); const d = todayMin() + Math.floor((Date.now() - run.t) / 6e4); if ($('#live')) { const c = climb(st.data.study.reduce((a, s) => a + s.min, 0) + Math.floor((Date.now() - run.t) / 6e4)); $('#live').textContent = `今日 ${hmStr(d)}・${remainText(d, goalMin())}｜${c.name} ${c.stage}合目（次まで${hmStr(Math.max(1, Math.ceil(c.toStage)))}）`; } }
+  if (run && $('#sw')) { $('#sw').textContent = f(Date.now() - run.t); const d = todayMin() + Math.floor((Date.now() - run.t) / 6e4); if ($('#live')) { const c = climb(st.data.study.reduce((a, s) => a + s.min, 0) + Math.floor((Date.now() - run.t) / 6e4)); $('#live').textContent = `今日 ${hmStr(d)}・${remainText(d, goalMin())}` + (localStorage.getItem('jn_mtn') === '1' ? `｜${c.name} ${c.stage}合目（次まで${hmStr(Math.max(1, Math.ceil(c.toStage)))}）` : ''); } }
   if (ex && $('#cd')) { const left = ex.end - Date.now(); $('#cd').textContent = f(left); if (left <= 0) return endExam(true); }
   if ((run || ex) && st.tab === 'focus') tickH = setTimeout(tick, 500);
 }
@@ -629,6 +630,7 @@ function renderSettings() {
   header('保存状況と設定');
   const b = st.data.backup, sheetUrl = `https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit`;
   $('#view').innerHTML = `
+  <section class="card"><h2>表示</h2><label class="sw"><span>ホームに山登りを表示</span><input type="checkbox" ${localStorage.getItem('jn_mtn') === '1' ? 'checked' : ''} onchange="localStorage.setItem('jn_mtn',this.checked?'1':'0')"></label></section>
   <section class="card"><h2>カウントダウンと目標</h2>
     <label>右上に表示する名前</label><input id="cdName" value="${esc(countTarget().name)}" placeholder="例：共通テスト／第一志望の試験">
     <label>日付</label><input id="cdDate" type="date" value="${esc(String(countTarget().date).slice(0, 10))}">

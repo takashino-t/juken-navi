@@ -139,3 +139,20 @@ table.ahyo th,table.ahyo td{min-width:76px;text-align:center}table.ahyo .tentc{b
 
 #view.cal-week{display:block}#view.cal-week>.seg{margin-bottom:12px}
 @media (min-width:768px){.wrow .wday.tdrow{margin:0;padding:4px 5px 8px;border-radius:0}.wrow .wdn small{display:none}}
+
+/* 日付行（週・行で共通）：どの幅でも1日1行 */
+.daylist{padding-top:6px;padding-bottom:6px}.daylist .whead{display:none}
+@media (min-width:768px){
+ .daylist .wday,.daylist .wday.mon,.daylist .wday.empty{display:grid;grid-template-columns:4.2em minmax(0,1fr);border-left:0;min-height:0;padding:6px 8px}
+ .daylist .wday.empty{padding:3px 8px}.daylist .wday.mon{border-top:2px solid #C9CEE0}
+ .daylist .wdn{grid-template-columns:1.8em 1.4em;padding-top:6px}.daylist .wdn small{display:inline}
+ .daylist .evl{display:grid;grid-template-columns:6.5em minmax(0,1fr) auto;font-size:14px;border-top:1px dashed var(--line);padding:7px 0}
+ .daylist .evl:first-child{border-top:0}.daylist .evr{display:block;text-align:right}
+ .daylist .tdrow{margin:0;border-radius:10px}
+}
+/* 長い名前・件数の増減に耐える共通ルール */
+.evn{overflow-wrap:anywhere}.card h2>span,.card h2>small{min-width:0}.card h2 small{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.month .mc{overflow:hidden}.more{font-size:10px;color:var(--sub);align-self:flex-start}
+button.xs{font-size:11px;padding:2px 6px}
+.sw{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0;color:var(--ink);font-size:15px}.sw input{width:22px;height:22px;flex:none}
+#view.cal-row,#view.cal-week{display:block}#view.cal-row>.seg,#view.cal-week>.seg{margin-bottom:12px}
