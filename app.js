@@ -284,34 +284,63 @@ const SUBJ_COLORS = ['#3346D3', '#F97316', '#10B981', '#8B5CF6', '#EAB308', '#EC
 function subjColor(n) { const i = SUBJECTS.indexOf(n); if (i >= 0) return SUBJ_COLORS[i % SUBJ_COLORS.length]; let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) % 997; return SUBJ_COLORS[h % SUBJ_COLORS.length]; }
 const hh = m => (m / 60).toFixed(1);
 
-/* ---------- 山登り（1日の目標時間に合わせて、目標どおりなら約70日でエベレストに届く速さ） ---------- */
-const MOUNTAINS = [['高尾山', 599], ['筑波山', 877], ['丹沢・大山', 1252], ['伯耆大山', 1729], ['磐梯山', 1816], ['赤城山', 1828], ['石鎚山', 1982], ['浅間山', 2568], ['立山', 3003], ['乗鞍岳', 3026], ['槍ヶ岳', 3180], ['奥穂高岳', 3190], ['北岳', 3193], ['富士山', 3776], ['キナバル山', 4095], ['モンブラン', 4806], ['キリマンジャロ', 5895], ['デナリ', 6190], ['アコンカグア', 6961], ['エベレスト', 8849]];
+/* ---------- 山登り（1時間＝250m、全員同じ速さ） ---------- */
+const RATE = 250;
+// [名前, 標高, 稜線（左→右の[x,y]、0〜100、yは上が0）, 山肌の色, 雪線（0〜1、山頂からの割合。0は雪なし）]
+const MOUNTAINS = [
+  ['高尾山', 599, [[0, 100], [18, 72], [36, 50], [48, 40], [58, 42], [74, 62], [100, 100]], '#4F9A5E', 0],
+  ['筑波山', 877, [[0, 100], [22, 60], [36, 34], [44, 30], [50, 44], [60, 26], [68, 30], [82, 64], [100, 100]], '#3F8C55', 0],
+  ['丹沢・大山', 1252, [[0, 100], [26, 58], [42, 32], [50, 24], [58, 32], [76, 60], [100, 100]], '#3E7F56', 0],
+  ['伯耆大山', 1729, [[0, 100], [16, 64], [30, 42], [40, 32], [46, 26], [54, 30], [62, 24], [70, 34], [84, 62], [100, 100]], '#56785A', 0],
+  ['磐梯山', 1816, [[0, 100], [22, 56], [40, 28], [48, 22], [54, 26], [58, 40], [70, 46], [86, 66], [100, 100]], '#4E7656', 0],
+  ['赤城山', 1828, [[0, 100], [14, 66], [28, 46], [38, 34], [46, 38], [56, 28], [64, 36], [78, 52], [100, 100]], '#5A7A4E', 0],
+  ['石鎚山', 1982, [[0, 100], [24, 62], [38, 38], [46, 22], [52, 18], [58, 30], [74, 56], [100, 100]], '#607466', 0],
+  ['浅間山', 2568, [[0, 100], [30, 44], [42, 28], [46, 25], [56, 25], [60, 28], [72, 44], [100, 100]], '#7A6650', 0],
+  ['立山', 3003, [[0, 100], [16, 58], [30, 38], [42, 28], [50, 22], [58, 26], [70, 32], [84, 50], [100, 100]], '#6E7480', .25],
+  ['乗鞍岳', 3026, [[0, 100], [18, 60], [34, 38], [46, 28], [52, 24], [60, 28], [76, 44], [100, 100]], '#727884', .22],
+  ['槍ヶ岳', 3180, [[0, 100], [22, 62], [38, 42], [44, 34], [48, 12], [52, 12], [56, 34], [66, 44], [82, 64], [100, 100]], '#6A6F7A', .3],
+  ['奥穂高岳', 3190, [[0, 100], [14, 62], [26, 40], [34, 44], [42, 24], [48, 28], [54, 20], [62, 30], [70, 26], [84, 52], [100, 100]], '#676C78', .3],
+  ['北岳', 3193, [[0, 100], [24, 58], [40, 34], [50, 18], [56, 22], [66, 36], [84, 62], [100, 100]], '#6B717D', .3],
+  ['富士山', 3776, [[0, 100], [20, 62], [34, 38], [43, 22], [47, 19], [53, 19], [57, 22], [66, 38], [80, 62], [100, 100]], '#3B4FB8', .38],
+  ['キナバル山', 4095, [[0, 100], [18, 60], [28, 40], [34, 28], [40, 34], [46, 20], [52, 28], [58, 18], [64, 26], [72, 36], [86, 62], [100, 100]], '#4A5A5C', 0],
+  ['モンブラン', 4806, [[0, 100], [16, 64], [30, 42], [42, 26], [50, 22], [58, 24], [70, 36], [86, 60], [100, 100]], '#8C97B0', .6],
+  ['キリマンジャロ', 5895, [[0, 100], [22, 54], [36, 32], [42, 26], [58, 26], [64, 32], [78, 54], [100, 100]], '#7B6146', .12],
+  ['デナリ', 6190, [[0, 100], [14, 66], [28, 44], [40, 28], [48, 16], [54, 20], [64, 30], [80, 52], [100, 100]], '#7F8AA3', .55],
+  ['アコンカグア', 6961, [[0, 100], [26, 56], [40, 30], [48, 14], [54, 18], [62, 34], [80, 58], [100, 100]], '#806C5A', .25],
+  ['エベレスト', 8849, [[0, 100], [18, 62], [32, 40], [42, 30], [50, 10], [56, 22], [64, 28], [78, 48], [100, 100]], '#4B5163', .45]];
 function climb(totalMin) {
-  const rate = 1000 / (goalMin() / 60); // m／時間（目標4時間なら250m）
   let left = totalMin / 60, i = 0;
-  while (true) { const h = MOUNTAINS[i % MOUNTAINS.length][1] / rate; if (left < h) break; left -= h; i++; if (i > 2000) break; }
-  const [name, height] = MOUNTAINS[i % MOUNTAINS.length], need = height / rate, f = left / need;
-  return { i, round: Math.floor(i / MOUNTAINS.length) + 1, name, height, need, f, alt: Math.round(height * f), stage: Math.floor(f * 10), rate,
+  while (i < 5000) { const h = MOUNTAINS[i % MOUNTAINS.length][1] / RATE; if (left < h) break; left -= h; i++; }
+  const m = MOUNTAINS[i % MOUNTAINS.length], need = m[1] / RATE, f = left / need;
+  return { i, round: Math.floor(i / MOUNTAINS.length) + 1, m, name: m[0], height: m[1], f, alt: Math.round(m[1] * f), stage: Math.floor(f * 10),
     toStage: ((Math.floor(f * 10) + 1) / 10 * need - left) * 60, toTop: (need - left) * 60 };
 }
+function ridgeXY(pts, f) { // 左の麓から山頂までの稜線上で、高さの割合 f の地点
+  const topY = Math.min(...pts.map(p => p[1])), ti = pts.findIndex(p => p[1] === topY), target = 100 - (100 - topY) * f;
+  for (let k = 0; k < ti; k++) { const [x1, y1] = pts[k], [x2, y2] = pts[k + 1]; if (y2 <= target && y1 >= target) { const t = y1 === y2 ? 0 : (y1 - target) / (y1 - y2); return [x1 + (x2 - x1) * t, target]; } }
+  return pts[ti];
+}
+function mtnSVG(m, w, h, opt = {}) { // 実際の山容を単純化したシルエット
+  const [name, ht, pts, col, snow] = m, id = 'm' + Math.abs([...name].reduce((a, c) => a * 31 + c.charCodeAt(0) | 0, 7));
+  const P = pts.map(([x, y]) => `${x / 100 * w},${y / 100 * h}`).join(' ');
+  const topY = Math.min(...pts.map(p => p[1])), sl = topY + (100 - topY) * snow;
+  return `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".85"/><stop offset="1" stop-color="${col}"/></linearGradient>
+    <clipPath id="${id}c"><polygon points="${P}"/></clipPath></defs><polygon points="${P}" fill="url(#${id})"/>
+    ${snow ? `<rect x="0" y="0" width="${w}" height="${sl / 100 * h}" fill="#fff" opacity=".92" clip-path="url(#${id}c)"/>` : ''}
+    <polygon points="${pts.filter((p, k) => k <= pts.findIndex(q => q[1] === topY)).map(([x, y]) => `${x / 100 * w},${y / 100 * h}`).join(' ')} ${pts.find(p => p[1] === topY)[0] / 100 * w},${h}" fill="#000" opacity=".08"/>`;
+}
 function mountainCard(extraMin = 0) {
-  const all = st.data.study.reduce((a, s) => a + s.min, 0) + extraMin, c = climb(all), b = climb(all - todayMin() - extraMin);
-  const done = [...Array(c.i)].map((_, k) => MOUNTAINS[k % MOUNTAINS.length]), todayTop = c.i - b.i, todayStage = todayTop ? null : c.stage - b.stage;
-  const W = 320, H = 170, base = 160, top = 26, L = 20, R = 300, mid = 160;
-  const px = c.f < .5 ? L + (mid - L) * (c.f * 2) * 0.98 + 2 : mid, py = base - (base - top) * c.f;
-  const path = `M${L} ${base} L${mid} ${top} L${R} ${base}`;
-  const ticks = [...Array(9)].map((_, k) => { const f = (k + 1) / 10, y = base - (base - top) * f, x = L + (mid - L) * f; return `<line x1="${x - 4}" x2="${x + 4}" y1="${y}" y2="${y}" stroke="#fff" stroke-opacity=".7" stroke-width="2"/>${k % 2 === 0 ? '' : `<text x="${x - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--sub)">${k + 1}合目</text>`}`; }).join('');
-  const trail = `M${L} ${base} L${px} ${py}`;
-  return `<section class="card mtn"><h2>${esc(c.name)}に挑戦中 <small>${c.round > 1 ? c.round + '周目・' : ''}${c.i % MOUNTAINS.length + 1}／${MOUNTAINS.length}山</small></h2>
-  <svg viewBox="0 0 ${W} ${H + 6}" aria-label="${esc(c.name)} ${c.stage}合目"><defs><linearGradient id="mg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8A97F0"/><stop offset="1" stop-color="#3346D3"/></linearGradient></defs>
-  <rect x="0" y="0" width="${W}" height="${H + 6}" rx="14" fill="var(--pri-bg)"/><path d="${path}Z" fill="url(#mg)"/><path d="M${mid - 22} ${top + 20} L${mid} ${top} L${mid + 22} ${top + 20} L${mid + 10} ${top + 16} L${mid} ${top + 24} L${mid - 10} ${top + 16}Z" fill="#fff"/>
-  ${ticks}<path d="${trail}" stroke="#FB923C" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 7"/><circle cx="${px}" cy="${py}" r="8" fill="#FB923C" stroke="#fff" stroke-width="3"/>
-  <text x="${mid + 30}" y="${top + 6}" font-size="12" font-weight="700" fill="var(--ink)">山頂 ${c.height.toLocaleString()}m</text><text x="${px + 14}" y="${py + 4}" font-size="13" font-weight="700" fill="#fff">${c.alt.toLocaleString()}m</text></svg>
-  <p class="remain">次の${c.stage + 1 < 10 ? (c.stage + 1) + '合目' : '山頂'}まで あと${hmStr(Math.max(1, Math.ceil(c.toStage)))}</p>
-  <div class="row"><span class="muted">山頂まで</span><b>${hmStr(Math.ceil(c.toTop))}</b></div>
-  <div class="row"><span class="muted">今日</span><b>${todayTop ? `${todayTop}山 登頂` : `+${todayStage}合目`}</b></div>
-  ${done.length ? `<div class="peaks">${done.slice(-8).map(([n, h]) => `<span>${esc(n)}<small>${h.toLocaleString()}m</small></span>`).join('')}${done.length > 8 ? `<span class="muted">ほか${done.length - 8}山</span>` : ''}</div>` : '<p class="muted" style="margin:6px 0 0">最初の山は高尾山です。1時間ごとに1合目ずつ近づきます。</p>'}
-  <p class="muted" style="margin:8px 0 0">1時間＝${Math.round(c.rate)}m（1日${goalMin() / 60}時間の目標に合わせた速さ）。全${MOUNTAINS.length}山を登ると2周目に入ります。</p></section>`;
+  const all = st.data.study.reduce((a, s) => a + s.min, 0) + extraMin, c = climb(all), b = climb(Math.max(0, all - todayMin() - extraMin));
+  const W = 340, H = 190, [px, py] = ridgeXY(c.m[2], c.f), X = px / 100 * W, Y = py / 100 * H;
+  const trail = c.m[2].slice(0, c.m[2].findIndex(p => p[1] <= py) + 0).map(([x, y]) => `${x / 100 * W},${y / 100 * H}`).join(' ');
+  const done = [...Array(c.i)].map((_, k) => MOUNTAINS[k % MOUNTAINS.length]), todayTop = c.i - b.i;
+  const range = done.slice(-8), maxH = Math.max(...range.map(m => m[1]), 1);
+  return `<section class="card mtn"><h2>${esc(c.name)} <small>${c.height.toLocaleString()}m${c.round > 1 ? '・' + c.round + '周目' : ''}</small></h2>
+  <svg viewBox="0 0 ${W} ${H}" aria-label="${esc(c.name)} ${c.stage}合目"><rect width="${W}" height="${H}" rx="14" fill="var(--sky)"/>${mtnSVG(c.m, W, H)}
+  <polyline points="${trail} ${X},${Y}" fill="none" stroke="#FB923C" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 6"/>
+  <circle cx="${X}" cy="${Y}" r="8" fill="#FB923C" stroke="#fff" stroke-width="3"/><text x="${X + (px > 60 ? -14 : 14)}" y="${Y + 5}" text-anchor="${px > 60 ? 'end' : 'start'}" font-size="13" font-weight="700" fill="#fff" stroke="#0006" stroke-width="3" paint-order="stroke">${c.stage}合目 ${c.alt.toLocaleString()}m</text></svg>
+  <div class="mstat"><div><small>次の${c.stage + 1 < 10 ? (c.stage + 1) + '合目' : '山頂'}まで</small><b>${hmStr(Math.max(1, Math.ceil(c.toStage)))}</b></div><div><small>山頂まで</small><b>${hmStr(Math.ceil(c.toTop))}</b></div><div><small>今日</small><b>${todayTop ? todayTop + '山登頂' : '+' + (c.stage - b.stage) + '合目'}</b></div></div>
+  ${range.length ? `<div class="peaks-h">登頂した山 <b>${done.length}</b></div><svg class="range" viewBox="0 0 ${Math.max(range.length, 5) * 60} 84">${range.map((m, k) => { const hh = 20 + 44 * m[1] / maxH; return `<g transform="translate(${k * 60},${64 - hh})"><svg width="60" height="${hh}" viewBox="0 0 60 ${hh}" preserveAspectRatio="none">${mtnSVG(m, 60, hh)}</svg></g><text x="${k * 60 + 30}" y="78" text-anchor="middle" font-size="10.5" fill="var(--sub)">${esc(m[0])}</text>`; }).join('')}</svg>` : ''}</section>`;
 }
 
 /* ---------- 科目別の積み上げ（日・週・累計） ---------- */
@@ -331,8 +360,8 @@ function stackCard() {
   }
   cols.forEach(c => { c.v = {}; study.forEach(s => { const k = dkey(s); if (k >= c.a && k <= c.b) c.v[s.subj] = (c.v[s.subj] || 0) + s.min; }); c.tot = Object.values(c.v).reduce((x, y) => x + y, 0); });
   if (stackMode === 'sum') { const acc = {}; const before = {}; study.forEach(s => { if (dkey(s) < cols[0].a) before[s.subj] = (before[s.subj] || 0) + s.min; }); Object.assign(acc, before); cols.forEach(c => { for (const k in c.v) acc[k] = (acc[k] || 0) + c.v[k]; c.v = { ...acc }; c.tot = Object.values(acc).reduce((x, y) => x + y, 0); }); }
-  const W = 340, H = 150, max = Math.max(goalLine ? goalLine * 1.15 : 0, ...cols.map(c => c.tot), 60), y = v => H - v / max * H;
-  const n = cols.length, bw = Math.max(6, W / n * (stackMode === 'sum' ? .9 : .62)), step = W / n;
+  const W = 340, PW = 304, H = 150, max = Math.max(goalLine ? goalLine * 1.15 : 0, ...cols.map(c => c.tot), 60), y = v => H - v / max * H;
+  const n = cols.length, bw = Math.max(6, PW / n * (stackMode === 'sum' ? .9 : .62)), step = PW / n;
   const order = subjects.sort((a, b) => cols.reduce((s, c) => s + (c.v[b] || 0), 0) - cols.reduce((s, c) => s + (c.v[a] || 0), 0));
   const sel = stackSel != null && stackSel < n ? stackSel : n - 1;
   const bars = cols.map((c, i) => { let acc = 0; const x = i * step + (step - bw) / 2;
@@ -341,10 +370,10 @@ function stackCard() {
   const c = cols[sel], items = order.filter(k => c.v[k]);
   return `<section class="card"><h2>科目別の積み上げ <small>${title}</small></h2>
   <div class="seg sm">${[['day', '日'], ['week', '週'], ['sum', '累計']].map(([k, l]) => `<button class="${stackMode === k ? 'on' : ''}" onclick="stackMode='${k}';stackSel=null;localStorage.setItem('jn_stack','${k}');render()">${l}</button>`).join('')}</div>
-  <svg viewBox="0 0 ${W} ${H + 20}" class="stack-svg" id="stackSvg">${goalLine ? `<line x1="0" x2="${W}" y1="${y(goalLine)}" y2="${y(goalLine)}" stroke="var(--sub)" stroke-dasharray="4 4"/><text x="${W - 2}" y="${y(goalLine) - 4}" text-anchor="end" font-size="10" fill="var(--sub)" stroke="var(--card)" stroke-width="3" paint-order="stroke">目標 ${hh(goalLine)}h</text>` : ''}${bars}</svg>
+  <svg viewBox="0 0 ${W} ${H + 20}" class="stack-svg" id="stackSvg">${goalLine ? `<line x1="0" x2="${PW}" y1="${y(goalLine)}" y2="${y(goalLine)}" stroke="var(--sub)" stroke-dasharray="4 4"/><text x="${PW + 4}" y="${y(goalLine) + 4}" font-size="10" fill="var(--sub)">${hh(goalLine)}h</text>` : ''}${bars}</svg>
   <div class="row"><b>${c.full}</b><b>${hmStr(c.tot)}</b></div>
   <div class="legend">${items.length ? items.map(k => `<span><i style="background:${subjColor(k)}"></i>${esc(k)} ${hh(c.v[k])}h</span>`).join('') : '<span>記録なし</span>'}</div>
-  <p class="muted" style="margin:8px 0 0">棒を押すと、その${stackMode === 'week' ? '週' : '日'}の内訳を表示します。</p></section>`;
+</section>`;
 }
 function bindStack() { const s = $('#stackSvg'); if (s) s.querySelectorAll('.bcol').forEach(g => g.onclick = () => { stackSel = +g.dataset.i; render(); }); }
 function todayMin() { const t = ymd(new Date()); return st.data.study.filter(s => String(s.date) === t || (typeof s.date === 'number' && ymd(serialToDate(s.date)) === t)).reduce((a, s) => a + s.min, 0); }
@@ -411,33 +440,25 @@ function renderCal() {
   const empty = '<section class="card"><p class="muted">まだ日程がありません。受験校リスト（シート）に入力すると表示されます。</p></section>';
   let body = '';
   if (!ev.length) body = empty;
-  else if (calView === 'month') {
+  else if (calView === 'month') { // 月曜始まり。広い画面では日付の中に予定名を表示
     if (!calM) { const n = ev.find(e => e.d >= t0) || ev[ev.length - 1]; calM = new Date(n.d.getFullYear(), n.d.getMonth(), 1); }
-    const y = calM.getFullYear(), m = calM.getMonth(), first = new Date(y, m, 1).getDay(), last = new Date(y, m + 1, 0).getDate();
+    const y = calM.getFullYear(), m = calM.getMonth(), first = (new Date(y, m, 1).getDay() + 6) % 7, last = new Date(y, m + 1, 0).getDate();
     const inM = ev.filter(e => e.d.getFullYear() === y && e.d.getMonth() === m);
-    let g = [...wd].map(d => `<div class="h">${d}</div>`).join('') + '<div></div>'.repeat(first);
+    let g = [...'月火水木金土日'].map((d, i) => `<div class="h ${i === 5 ? 'sat' : i === 6 ? 'sun' : ''}">${d}</div>`).join('') + '<div class="pad"></div>'.repeat(first);
     for (let d = 1; d <= last; d++) {
-      const es = inM.filter(e => e.d.getDate() === d), exD = es.find(e => e.k === '試験' && !e.tent), exT = es.find(e => e.k === '試験' && e.tent), dl = es.find(e => e.k !== '試験');
-      const isT = +new Date(y, m, d) === +t0;
-      g += `<div class="${exD ? 'ex' : ''} ${exT ? 'ext' : ''} ${isT ? 'td' : ''}">${d}${dl ? '<i class="dot"></i>' : ''}</div>`;
+      const es = inM.filter(e => e.d.getDate() === d), dow = new Date(y, m, d).getDay(), isT = +new Date(y, m, d) === +t0;
+      g += `<div class="mc ${isT ? 'td' : ''}"><span class="mn ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}">${d}</span>${es.map(e => `<span class="me ${e.k === '試験' ? 'k-ex' : e.k.includes('締切') ? 'k-dl' : 'k-ot'} ${e.tent ? 'tentb' : ''}"><i>${e.k === '試験' ? '試' : e.k === '出願締切' ? '出' : e.k === '合格発表' ? '発' : '手'}</i><em>${esc(e.x[3].replace(/大学$/, ''))}</em></span>`).join('')}</div>`;
     }
-    body = `<section class="card"><h2><button class="plain" onclick="calM=new Date(${y},${m - 1},1);render()">‹</button>${y}年${m + 1}月<button class="plain" onclick="calM=new Date(${y},${m + 1},1);render()">›</button></h2><div class="month">${g}</div>
-      <p class="muted" style="margin:8px 0 0">塗り＝試験（決定）、点線＝試験（仮置き）、点＝締切・発表</p></section>
-      <section class="card">${inM.length ? inM.map(e => evLine(e, true)).join('') : '<p class="muted">この月の予定はありません。</p>'}</section>`;
-  } else if (calView === 'week') { // 今週から最後の予定まで連続スクロール。日付は一の位をそろえ、同じ日の予定は行を分けて表示
+    body = `<section class="card mcard"><h2><button class="plain" onclick="calM=new Date(${y},${m - 1},1);render()">‹</button>${y}年${m + 1}月<button class="plain" onclick="calM=new Date(${y},${m + 1},1);render()">›</button></h2><div class="month">${g}</div></section>
+      <section class="card mlist">${inM.length ? inM.map(e => evLine(e, true)).join('') : '<p class="muted">予定なし</p>'}</section>`;
+  } else if (calView === 'week') { // 月曜始まりで日付を途切れさせずに連続表示
     const mon = new Date(t0); mon.setDate(t0.getDate() - ((t0.getDay() + 6) % 7));
-    const lastD = ev.reduce((m, e) => e.d > m ? e.d : m, t0), end = new Date(Math.max(+lastD, +t0 + 27 * 864e5));
-    let html = '', d = new Date(mon);
-    while (d <= end) {
-      const ws = new Date(d), we = new Date(d); we.setDate(we.getDate() + 6);
-      const days = [...Array(7)].map((_, i) => { const x = new Date(ws); x.setDate(ws.getDate() + i); return x; });
-      const cnt = ev.filter(e => e.d >= ws && e.d <= we).length;
-      if (!cnt) { html += `<div class="wkempty">${md(ws)}〜${md(we)}<span>予定なし</span></div>`; d.setDate(d.getDate() + 7); continue; }
-      html += `<section class="card wk"><h2 class="wkh">${md(ws)}〜${md(we)} <small>${cnt ? cnt + '件' : '予定なし'}</small></h2>${days.map(x => { const es = ev.filter(e => +e.d === +x), hol = x.getDay() === 0 ? 'sun' : x.getDay() === 6 ? 'sat' : '';
-        return `<div class="wday ${+x === +t0 ? 'tdrow' : ''} ${es.length ? '' : 'empty'}"><span class="wdn ${hol}"><b>${x.getDate()}</b><small>${wd[x.getDay()]}</small></span><div class="wev">${es.length ? es.map(e => evLine(e)).join('') : '<span class="muted">—</span>'}</div></div>`; }).join('')}</section>`;
-      d.setDate(d.getDate() + 7);
-    }
-    body = `<div class="weeklist">${html}<p class="muted">点線のバッジ＝仮置きの学校</p></div>`;
+    const lastD = ev.reduce((m, e) => e.d > m ? e.d : m, t0), end = new Date(Math.max(+lastD, +t0 + 27 * 864e5)); end.setDate(end.getDate() + (7 - end.getDay()) % 7);
+    const cell = x => { const es = ev.filter(e => +e.d === +x), dw = x.getDay(), hol = dw === 0 ? 'sun' : dw === 6 ? 'sat' : '';
+      return `<div class="wday ${+x === +t0 ? 'tdrow' : ''} ${es.length ? '' : 'empty'} ${dw === 1 ? 'mon' : ''}"><span class="wdn ${hol}">${x.getDate() === 1 || +x === +mon ? `<em>${x.getMonth() + 1}月</em>` : ''}<b>${x.getDate()}</b><small>${wd[dw]}</small></span><div class="wev">${es.map(e => evLine(e)).join('')}</div></div>`; };
+    let rows = '', d = new Date(mon);
+    while (d <= end) { const days = [...Array(7)].map((_, i) => { const x = new Date(d); x.setDate(d.getDate() + i); return x; }); rows += `<div class="wrow">${days.map(cell).join('')}</div>`; d.setDate(d.getDate() + 7); }
+    body = `<section class="card weeklist"><div class="whead">${[...'月火水木金土日'].map(x => `<span>${x}</span>`).join('')}</div>${rows}</section>`;
   } else if (calView === 'row') {
     const sch = st.data.schools.filter(o => o.x[20] !== '辞退').map(o => ({ o, ex: serialToDate(o.x[2]), ps: procState(o.x) })).sort((a, b) => (a.ex || 9e15) - (b.ex || 9e15));
     body = sch.length ? sch.map(({ o, ex, ps }) => { const x = o.x, tent = isTent(x);
@@ -450,7 +471,7 @@ function renderCal() {
       <tr><th>大学</th>${cols.map(c => `<td${tc(c)}>${esc(c.x[3])}</td>`).join('')}</tr><tr><th>学部</th>${cols.map(c => `<td${tc(c)}>${esc(c.x[4] || '')}</td>`).join('')}</tr>
       <tr><th>学科</th>${cols.map(c => `<td${tc(c)}>${esc(c.x[5] || '')}</td>`).join('')}</tr><tr><th>方式</th>${cols.map(c => `<td${tc(c)}>${c.x[1] === '共テ利用' ? '○' : '●'} ${esc(c.x[6] || '')}</td>`).join('')}</tr>
       <tr><th>あと</th>${cols.map(c => `<td${tc(c)}>${limTag(c.d)}</td>`).join('')}</tr></table></div>
-      <p class="muted">○＝共テ利用、●＝個別試験、点線＝仮置き。塾に出す清書は<a href="https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit" target="_blank" rel="noopener">シート</a>の「A票（紙様式）」から印刷します。</p></section>` : empty;
+      <p class="muted"><a href="https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit" target="_blank" rel="noopener">印刷用（A票・紙様式）</a></p></section>` : empty;
   }
   $('#view').innerHTML = seg + body;
 }
@@ -466,7 +487,7 @@ function renderPlan() {
         ${tent ? `<button style="width:100%;margin-top:8px" onclick="setDecided(${o.row})">決定にする</button>` : ''}</section>
         <section class="card"><h2>手続き <small>${ps.n}／${ps.list.length} 完了</small></h2><div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div>
         ${ps.list.map((p, i) => `<button class="chk ${p.done ? 'd' : ''}" onclick="toggleProc(${i})"><i>${p.done ? '✓' : ''}</i><span>${esc(p.item)}</span><span class="r">${p.done ? `<span class="muted">${esc(String(p.done).slice(5).replace('-', '/'))} 完了</span>` : p.due ? `${md(p.due)} ${limTag(p.due)}` : '<span class="muted">期限未入力</span>'}</span></button>`).join('')}
-        <p class="muted">期限は受験校リストの出願締切・発表日・手続締切から自動で入ります。チェックするとシートの「手続き進捗」に完了日が残ります。必ず要項の原文で確認してください。</p></section>`;
+</section>`;
       return; }
     st.procOf = null;
   }
@@ -476,7 +497,7 @@ function renderPlan() {
       return `<section class="card ${tent ? 'tent' : ''}"><div onclick="st.procOf='${esc(skey(x))}';render()" style="cursor:pointer"><h2><span>${esc(schoolName(x))} ${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}</span><small>${tent ? '試験 ' + (ex ? md(ex) : '未定') : ps.n + '／' + ps.list.length + ' 完了'}</small></h2>
       ${tent ? `<div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}${x[16] ? '・' + esc(x[16]) : ''}</span>${ex ? limTag(ex) : ''}</div>` : `<div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div><div class="row"><span>次：${ps.next ? esc(ps.next.item) : 'すべて完了'}</span>${ps.next && ps.next.due ? `<span>${md(ps.next.due)} ${limTag(ps.next.due)}</span>` : ''}</div>`}</div>
       ${tent ? `<button class="ghost" style="margin-top:6px" onclick="setDecided(${o.row})">決定にする</button>` : ''}</section>`; };
-    $('#view').innerHTML = tabs + (live.length ? `<p class="muted" style="margin:0 4px">決定 ${dec.length}校／仮置き ${ten.length}校。押すと手続きの一覧を開きます。</p>` + dec.map(card).join('') + ten.map(card).join('') : '<section class="card"><p class="muted">受験校リストが空です。「発見」の提案から採用するか、シートに入力してください。</p></section>');
+    $('#view').innerHTML = tabs + (live.length ? `<p class="muted" style="margin:0 4px">決定 ${dec.length}校／仮置き ${ten.length}校</p>` + dec.map(card).join('') + ten.map(card).join('') : '<section class="card"><p class="muted">受験校リストが空です。「発見」の提案から採用するか、シートに入力してください。</p></section>');
     return;
   }
   if (false) {
@@ -548,7 +569,7 @@ function renderFocus() {
   <section class="card"><h2>集中音</h2><div class="chips">${NOISES.map(([n, k]) => `<button class="chip ${st.noise === k ? 'on' : ''}" onclick="toggleNoise('${k}')">${n}ノイズ</button>`).join('')}</div>
     <p class="muted">端末内で生成した音を再生します（通信量なし）。他のアプリに切り替えても再生を続けます。</p></section>
   <section class="card"><h2>今日 <small>${hmStr(todayMin())} ／ 目標 ${hmStr(goalMin())}</small></h2><div class="bar"><i style="width:${Math.min(100, todayMin() / goalMin() * 100)}%"></i></div>
-    <p class="muted" style="margin:8px 0 0">${remainText(todayMin(), goalMin())}。週・月の積み上げは「ホーム」で見られます。</p>
+    <p class="muted" style="margin:8px 0 0">${remainText(todayMin(), goalMin())}</p>
     <details><summary class="muted">記録の一覧（直近10件）</summary>${st.data.study.slice(-10).reverse().map(s => `<div class="row"><div>${esc(s.subj)} <span class="muted">${esc(s.kind)}</span></div><span>${md(new Date(dkey(s) + 'T00:00:00'))} ${s.min}分</span></div>`).join('') || '<p class="muted">まだ記録がありません。</p>'}</details></section>`;
   tick();
 }

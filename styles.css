@@ -80,20 +80,61 @@ table.ahyo th,table.ahyo td{min-width:76px;text-align:center}table.ahyo .tentc{b
 .stack-svg{width:100%;height:auto;display:block}.bcol{cursor:pointer}.bcol.sel>rect:first-child{fill:var(--pri-bg)}
 .mtn svg{width:100%;height:auto;display:block;margin-bottom:6px}
 .peaks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.peaks span{font-size:12px;background:var(--pri-bg);color:var(--pri2);border-radius:99px;padding:3px 10px}.peaks small{margin-left:4px;opacity:.7}
-@media (min-width:768px){
- #app{max-width:960px}#top{padding-left:28px;padding-right:28px}
- #view{padding:8px 24px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}
- #view>.seg,#view>.chips,#view>p,#view.v-focus>*:first-child,#view.cal-ahyo>.card{grid-column:1/-1}
- #view.v-settings{grid-template-columns:minmax(0,640px);justify-content:center}
- .big{font-size:52px}#tabs{justify-content:center;gap:40px}
-}
-@media (min-width:1100px){
- #app{max-width:1240px}#view{grid-template-columns:repeat(3,minmax(0,1fr))}
- #view.cal-month{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
-}
 .evd{grid-template-columns:2em 1.4em 1.2em}.evd>span:first-child{text-align:right}
 .badge.kb small{margin-left:3px;font-size:10px}.badge.tentb{background:transparent;outline:1.5px dashed #8F98C7;outline-offset:-1.5px;color:var(--sub)}
 .tentrow .evn{color:var(--sub)}
-.weeklist{display:flex;flex-direction:column;gap:10px;grid-column:1/-1;width:100%;max-width:760px;margin:0 auto}
 .wkempty{display:flex;justify-content:space-between;font-size:13px;color:var(--sub);padding:8px 16px;border:1px dashed var(--line);border-radius:14px}
 .badge.kb{font-size:11px;padding:2px 4px}
+
+:root{--sky:#E4EAFB}
+.evl{align-items:start}.evl .evr,.evl .kb{margin-top:1px}
+#view.cal-row .row{align-items:flex-start}
+/* 山 */
+.mstat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}.mstat div{background:var(--pri-bg);border-radius:12px;padding:8px 10px}.mstat small{display:block;font-size:11px;color:var(--sub)}.mstat b{font-size:16px;color:var(--pri2)}
+.peaks-h{font-size:13px;color:var(--sub);margin:12px 0 4px}.peaks-h b{color:var(--ink)}svg.range{width:100%;height:auto;display:block}
+/* 月（月曜始まり） */
+.month .h.sat,.mn.sat{color:var(--pri)}.month .h.sun,.mn.sun{color:var(--bad)}
+.month .mc{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 2px 4px}
+.me{display:inline-flex;gap:3px;align-items:center;max-width:100%}.me i{font-style:normal;font-size:0;width:6px;height:6px;border-radius:50%;background:#F97316}.me.k-ex i{background:var(--pri)}.me.k-ot i{background:#9AA0AC}.me em{display:none}
+.me.tentb i{background:transparent;outline:1.5px dashed #8F98C7}
+.month .mc:has(.k-ex:not(.tentb)) .mn{background:var(--pri);color:#fff;border-radius:99px;padding:0 6px}
+/* 週（連続） */
+.weeklist{padding:0 12px}.whead{display:none}
+.wrow{display:block}
+.wday{display:grid;grid-template-columns:3.4em minmax(0,1fr);gap:8px;align-items:start;border-top:1px solid var(--line);padding:6px 0;min-height:34px}
+.wday.mon{border-top:2px solid #C9CEE0}.wday.empty{padding:4px 0}
+.wdn{display:grid;grid-template-columns:1.6em 1.3em;align-items:baseline;padding-top:6px;font-variant-numeric:tabular-nums}.wdn em{grid-column:1/-1;font-style:normal;font-size:11px;color:var(--pri2);font-weight:700}
+.wday.empty .wdn{padding-top:2px}
+@media (min-width:768px){
+ #app{max-width:none}#top{padding-left:28px;padding-right:28px}
+ #view{padding:8px 20px}
+ #view.v-home,#view.v-plan,#view.v-find{display:block;column-count:2;column-gap:16px}
+ #view.v-home>*,#view.v-plan>*,#view.v-find>*{break-inside:avoid;margin:0 0 16px;width:100%;display:block}
+ #view.v-plan>.chips{column-span:all}
+ #view.v-settings,#view.v-focus{max-width:720px;margin:0 auto}
+ #view.cal-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}#view.cal-row>.seg{grid-column:1/-1}
+ .big{font-size:52px}#tabs{justify-content:center;gap:48px}
+ /* 月：日付の中に予定名 */
+ .month{gap:4px}.month .mc{align-items:stretch;min-height:92px;border:1px solid var(--line);border-radius:10px;padding:4px}.month .pad{border:0}
+ .mn{align-self:flex-start;font-size:13px}.month .mc:has(.k-ex:not(.tentb)) .mn{background:none;color:var(--ink);padding:0}
+ .me{display:flex;font-size:11px;line-height:1.3;border-radius:5px;padding:1px 4px;background:var(--pri-bg);color:var(--pri2)}
+ .me i{font-size:10px;width:auto;height:auto;background:none!important;font-weight:700;border-radius:0}.me em{display:block;font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .me.k-ex{background:var(--pri);color:#fff}.me.k-dl{background:var(--warn-bg);color:var(--warn)}.me.k-ot{background:#EEF0F3;color:var(--sub)}
+ .me.tentb{background:transparent;outline:1.5px dashed #8F98C7;outline-offset:-1.5px;color:var(--sub)}
+ /* 週：縦7列 */
+ .weeklist{padding:0 0 8px}.whead{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));position:sticky;top:0;background:var(--card);z-index:2;border-bottom:1px solid var(--line)}
+ .whead span{text-align:center;font-size:12px;color:var(--sub);padding:8px 0}.whead span:nth-child(6){color:var(--pri)}.whead span:nth-child(7){color:var(--bad)}
+ .wrow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+ .wday,.wday.mon,.wday.empty{display:block;border-top:1px solid var(--line);border-left:1px solid var(--line);padding:4px 5px 8px;min-height:96px;border-radius:0}
+ .wday:first-child{border-left:0}.wdn{padding-top:0;grid-template-columns:auto auto;justify-content:start;gap:3px}
+ .wrow .evl{display:block;border-top:1px dashed var(--line);padding:4px 0;font-size:12px}.wrow .evl:first-child{border-top:0}
+ .wrow .evl .kb{display:inline-block;width:auto;margin-bottom:2px}.wrow .evr{display:block;text-align:left}
+}
+@media (min-width:1100px){
+ #view.v-home,#view.v-plan,#view.v-find{column-count:3}
+ #view.cal-month{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(0,1fr);gap:16px;align-items:start}#view.cal-month>.seg{grid-column:1/-1}
+ #view.cal-row{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .month .mc{min-height:104px}
+}
+
+#view.cal-week{display:block}#view.cal-week>.seg{margin-bottom:12px}
