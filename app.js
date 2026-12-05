@@ -209,6 +209,7 @@ function render() {
   $('#tabs').style.display = needOnboard ? 'none' : '';
   if (!st.demo && !authed() && !localStorage.getItem(LS.session)) return renderLogin();
   if (needOnboard) return renderOnboard();
+  $('#view').className = 'v-' + st.tab + (st.tab === 'cal' ? ' cal-' + calView : '');
   ({ home: renderHome, cal: renderCal, plan: renderPlan, find: renderFind, focus: renderFocus, settings: renderSettings })[st.tab]();
 }
 function syncBadge() {
@@ -278,43 +279,74 @@ function ring(done, goal) {
   <circle cx="64" cy="64" r="${r}" fill="none" stroke="${over ? 'var(--ok)' : 'var(--pri)'}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${c * f} ${c}" transform="rotate(-90 64 64)"/>
   <text x="64" y="62" text-anchor="middle" font-size="24" font-weight="700" fill="var(--ink)">${Math.round(f * 100)}%</text><text x="64" y="84" text-anchor="middle" font-size="12" fill="var(--sub)">目標比</text></svg>`;
 }
-const SUBJ_COLORS = ['#3346D3', '#F97316', '#10B981', '#8B5CF6', '#EAB308', '#EC4899', '#0EA5E9', '#64748B'];
-function weekCard() {
-  const m = byDay(), goal = goalMin(), t = new Date(ymd(new Date()) + 'T00:00:00');
-  const mon = new Date(t); mon.setDate(t.getDate() - ((t.getDay() + 6) % 7));
-  const days = [...Array(7)].map((_, i) => { const d = new Date(mon); d.setDate(mon.getDate() + i); return d; });
-  const vals = days.map(d => m[ymd(d)] || 0), total = vals.reduce((a, b) => a + b, 0);
-  const max = Math.max(goal * 1.25, ...vals), hit = vals.filter(v => v >= goal).length;
-  const W = 300, H = 120, bw = 28, gap = (W - bw * 7) / 7, y = v => H - v / max * H;
-  const bars = days.map((d, i) => { const v = vals[i], x = gap / 2 + i * (bw + gap), fut = d > t, today = +d === +t;
-    return `<rect x="${x}" y="${y(v)}" width="${bw}" height="${H - y(v)}" rx="6" fill="${v >= goal ? 'var(--ok)' : 'var(--pri)'}" opacity="${today ? 1 : .75}"/>
-    <text x="${x + bw / 2}" y="${H + 16}" text-anchor="middle" font-size="11" fill="${today ? 'var(--ink)' : 'var(--sub)'}" font-weight="${today ? 700 : 400}">${wd[d.getDay()]}</text>${fut ? '' : `<text x="${x + bw / 2}" y="${Math.max(10, y(v) - 4)}" text-anchor="middle" font-size="9" fill="var(--sub)">${v ? (v / 60).toFixed(1) : ''}</text>`}`; }).join('');
-  // 科目の内訳（今週）
-  const ws = ymd(mon), sub = {}; for (const s of st.data.study) { const k = dkey(s); if (k >= ws && k <= ymd(t)) sub[s.subj] = (sub[s.subj] || 0) + s.min; }
-  const subs = Object.entries(sub).sort((a, b) => b[1] - a[1]);
-  const seg = subs.map(([n, v], i) => `<i style="width:${v / total * 100}%;background:${SUBJ_COLORS[i % 8]}"></i>`).join('');
-  return `<section class="card"><h2>今週 <small>${hmStr(total)} ／ 目標 ${hmStr(goal * 7)}</small></h2>
-    <svg viewBox="0 0 ${W} ${H + 22}" class="week" aria-label="今週の勉強時間"><line x1="0" x2="${W}" y1="${y(goal)}" y2="${y(goal)}" stroke="var(--sub)" stroke-dasharray="4 4" stroke-width="1"/><text x="${W}" y="${y(goal) - 4}" text-anchor="end" font-size="9" fill="var(--sub)">目標${goal / 60}h</text>${bars}</svg>
-    <div class="row"><span class="muted">目標に届いた日</span><b>${hit}日</b></div>
-    ${subs.length ? `<div class="stack">${seg}</div><div class="legend">${subs.map(([n, v], i) => `<span><i style="background:${SUBJ_COLORS[i % 8]}"></i>${esc(n)} ${hmStr(v)}</span>`).join('')}</div>` : ''}</section>`;
+/* 科目の色（科目ごとに固定） */
+const SUBJ_COLORS = ['#3346D3', '#F97316', '#10B981', '#8B5CF6', '#EAB308', '#EC4899', '#0EA5E9', '#64748B', '#14B8A6', '#B45309', '#6366F1', '#DC2626', '#84CC16', '#A855F7'];
+function subjColor(n) { const i = SUBJECTS.indexOf(n); if (i >= 0) return SUBJ_COLORS[i % SUBJ_COLORS.length]; let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) % 997; return SUBJ_COLORS[h % SUBJ_COLORS.length]; }
+const hh = m => (m / 60).toFixed(1);
+
+/* ---------- 山登り（1日の目標時間に合わせて、目標どおりなら約70日でエベレストに届く速さ） ---------- */
+const MOUNTAINS = [['高尾山', 599], ['筑波山', 877], ['丹沢・大山', 1252], ['伯耆大山', 1729], ['磐梯山', 1816], ['赤城山', 1828], ['石鎚山', 1982], ['浅間山', 2568], ['立山', 3003], ['乗鞍岳', 3026], ['槍ヶ岳', 3180], ['奥穂高岳', 3190], ['北岳', 3193], ['富士山', 3776], ['キナバル山', 4095], ['モンブラン', 4806], ['キリマンジャロ', 5895], ['デナリ', 6190], ['アコンカグア', 6961], ['エベレスト', 8849]];
+function climb(totalMin) {
+  const rate = 1000 / (goalMin() / 60); // m／時間（目標4時間なら250m）
+  let left = totalMin / 60, i = 0;
+  while (true) { const h = MOUNTAINS[i % MOUNTAINS.length][1] / rate; if (left < h) break; left -= h; i++; if (i > 2000) break; }
+  const [name, height] = MOUNTAINS[i % MOUNTAINS.length], need = height / rate, f = left / need;
+  return { i, round: Math.floor(i / MOUNTAINS.length) + 1, name, height, need, f, alt: Math.round(height * f), stage: Math.floor(f * 10), rate,
+    toStage: ((Math.floor(f * 10) + 1) / 10 * need - left) * 60, toTop: (need - left) * 60 };
 }
-function heatCard() {
-  const m = byDay(), goal = goalMin(), t = new Date(ymd(new Date()) + 'T00:00:00');
-  const start = new Date(t); start.setDate(t.getDate() - ((t.getDay() + 6) % 7) - 7 * 11);
-  let cells = '', n = 0, monthMin = 0, monthDays = 0; const ym = ymd(t).slice(0, 7);
-  for (let w = 0; w < 12; w++) for (let i = 0; i < 7; i++) {
-    const d = new Date(start); d.setDate(start.getDate() + w * 7 + i); if (d > t) continue;
-    const v = m[ymd(d)] || 0, lv = v === 0 ? 0 : v < goal * .5 ? 1 : v < goal ? 2 : 3;
-    cells += `<rect x="${w * 22}" y="${i * 22}" width="18" height="18" rx="4" class="h${lv}"><title>${md(d)} ${hmStr(v)}</title></rect>`;
+function mountainCard(extraMin = 0) {
+  const all = st.data.study.reduce((a, s) => a + s.min, 0) + extraMin, c = climb(all), b = climb(all - todayMin() - extraMin);
+  const done = [...Array(c.i)].map((_, k) => MOUNTAINS[k % MOUNTAINS.length]), todayTop = c.i - b.i, todayStage = todayTop ? null : c.stage - b.stage;
+  const W = 320, H = 170, base = 160, top = 26, L = 20, R = 300, mid = 160;
+  const px = c.f < .5 ? L + (mid - L) * (c.f * 2) * 0.98 + 2 : mid, py = base - (base - top) * c.f;
+  const path = `M${L} ${base} L${mid} ${top} L${R} ${base}`;
+  const ticks = [...Array(9)].map((_, k) => { const f = (k + 1) / 10, y = base - (base - top) * f, x = L + (mid - L) * f; return `<line x1="${x - 4}" x2="${x + 4}" y1="${y}" y2="${y}" stroke="#fff" stroke-opacity=".7" stroke-width="2"/>${k % 2 === 0 ? '' : `<text x="${x - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--sub)">${k + 1}合目</text>`}`; }).join('');
+  const trail = `M${L} ${base} L${px} ${py}`;
+  return `<section class="card mtn"><h2>${esc(c.name)}に挑戦中 <small>${c.round > 1 ? c.round + '周目・' : ''}${c.i % MOUNTAINS.length + 1}／${MOUNTAINS.length}山</small></h2>
+  <svg viewBox="0 0 ${W} ${H + 6}" aria-label="${esc(c.name)} ${c.stage}合目"><defs><linearGradient id="mg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8A97F0"/><stop offset="1" stop-color="#3346D3"/></linearGradient></defs>
+  <rect x="0" y="0" width="${W}" height="${H + 6}" rx="14" fill="var(--pri-bg)"/><path d="${path}Z" fill="url(#mg)"/><path d="M${mid - 22} ${top + 20} L${mid} ${top} L${mid + 22} ${top + 20} L${mid + 10} ${top + 16} L${mid} ${top + 24} L${mid - 10} ${top + 16}Z" fill="#fff"/>
+  ${ticks}<path d="${trail}" stroke="#FB923C" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 7"/><circle cx="${px}" cy="${py}" r="8" fill="#FB923C" stroke="#fff" stroke-width="3"/>
+  <text x="${mid + 30}" y="${top + 6}" font-size="12" font-weight="700" fill="var(--ink)">山頂 ${c.height.toLocaleString()}m</text><text x="${px + 14}" y="${py + 4}" font-size="13" font-weight="700" fill="#fff">${c.alt.toLocaleString()}m</text></svg>
+  <p class="remain">次の${c.stage + 1 < 10 ? (c.stage + 1) + '合目' : '山頂'}まで あと${hmStr(Math.max(1, Math.ceil(c.toStage)))}</p>
+  <div class="row"><span class="muted">山頂まで</span><b>${hmStr(Math.ceil(c.toTop))}</b></div>
+  <div class="row"><span class="muted">今日</span><b>${todayTop ? `${todayTop}山 登頂` : `+${todayStage}合目`}</b></div>
+  ${done.length ? `<div class="peaks">${done.slice(-8).map(([n, h]) => `<span>${esc(n)}<small>${h.toLocaleString()}m</small></span>`).join('')}${done.length > 8 ? `<span class="muted">ほか${done.length - 8}山</span>` : ''}</div>` : '<p class="muted" style="margin:6px 0 0">最初の山は高尾山です。1時間ごとに1合目ずつ近づきます。</p>'}
+  <p class="muted" style="margin:8px 0 0">1時間＝${Math.round(c.rate)}m（1日${goalMin() / 60}時間の目標に合わせた速さ）。全${MOUNTAINS.length}山を登ると2周目に入ります。</p></section>`;
+}
+
+/* ---------- 科目別の積み上げ（日・週・累計） ---------- */
+let stackMode = localStorage.getItem('jn_stack') || 'day', stackSel = null;
+function stackCard() {
+  const t = today0(), goal = goalMin(), study = st.data.study;
+  const subjects = [...new Set(study.map(s => s.subj))];
+  let cols = [], goalLine = null, title = '';
+  if (stackMode === 'week') {
+    const mon = new Date(t); mon.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+    for (let w = 7; w >= 0; w--) { const a = new Date(mon); a.setDate(mon.getDate() - w * 7); const b = new Date(a); b.setDate(a.getDate() + 6); cols.push({ a: ymd(a), b: ymd(b), lab: `${a.getMonth() + 1}/${a.getDate()}`, full: `${md(a)}〜${md(b)}` }); }
+    goalLine = goal * 7; title = '直近8週';
+  } else {
+    const n = stackMode === 'sum' ? 30 : 14;
+    for (let k = n - 1; k >= 0; k--) { const d = new Date(t); d.setDate(t.getDate() - k); cols.push({ a: ymd(d), b: ymd(d), lab: k % (n > 14 ? 5 : 2) === 0 ? `${d.getMonth() + 1}/${d.getDate()}` : '', full: md(d), wd: wd[d.getDay()] }); }
+    goalLine = stackMode === 'day' ? goal : null; title = stackMode === 'sum' ? '直近30日の累計' : '直近14日';
   }
-  for (const [k, v] of Object.entries(m)) if (k.startsWith(ym)) { monthMin += v; if (v > 0) monthDays++; }
-  const all = Object.values(m).reduce((a, b) => a + b, 0);
-  return `<section class="card"><h2>積み上げ <small>直近12週</small></h2>
-    <svg viewBox="0 0 262 152" class="heat">${cells}</svg>
-    <div class="legend"><span><i class="h0"></i>なし</span><span><i class="h1"></i>目標の半分未満</span><span><i class="h2"></i>半分以上</span><span><i class="h3"></i>目標到達</span></div>
-    <div class="row"><span class="muted">今月</span><b>${hmStr(monthMin)}（${monthDays}日）</b></div>
-    <div class="row"><span class="muted">記録開始からの合計</span><b>${hmStr(all)}</b></div></section>`;
+  cols.forEach(c => { c.v = {}; study.forEach(s => { const k = dkey(s); if (k >= c.a && k <= c.b) c.v[s.subj] = (c.v[s.subj] || 0) + s.min; }); c.tot = Object.values(c.v).reduce((x, y) => x + y, 0); });
+  if (stackMode === 'sum') { const acc = {}; const before = {}; study.forEach(s => { if (dkey(s) < cols[0].a) before[s.subj] = (before[s.subj] || 0) + s.min; }); Object.assign(acc, before); cols.forEach(c => { for (const k in c.v) acc[k] = (acc[k] || 0) + c.v[k]; c.v = { ...acc }; c.tot = Object.values(acc).reduce((x, y) => x + y, 0); }); }
+  const W = 340, H = 150, max = Math.max(goalLine ? goalLine * 1.15 : 0, ...cols.map(c => c.tot), 60), y = v => H - v / max * H;
+  const n = cols.length, bw = Math.max(6, W / n * (stackMode === 'sum' ? .9 : .62)), step = W / n;
+  const order = subjects.sort((a, b) => cols.reduce((s, c) => s + (c.v[b] || 0), 0) - cols.reduce((s, c) => s + (c.v[a] || 0), 0));
+  const sel = stackSel != null && stackSel < n ? stackSel : n - 1;
+  const bars = cols.map((c, i) => { let acc = 0; const x = i * step + (step - bw) / 2;
+    const segs = order.filter(k => c.v[k]).map(k => { const h = c.v[k] / max * H; acc += c.v[k]; return `<rect x="${x}" y="${y(acc)}" width="${bw}" height="${h}" fill="${subjColor(k)}"/>`; }).join('');
+    return `<g class="bcol ${i === sel ? 'sel' : ''}" data-i="${i}"><rect x="${i * step}" y="0" width="${step}" height="${H + 18}" fill="transparent"/>${segs}${c.lab !== undefined ? `<text x="${x + bw / 2}" y="${H + 14}" text-anchor="middle" font-size="10" fill="${i === sel ? 'var(--ink)' : 'var(--sub)'}">${c.lab}</text>` : ''}</g>`; }).join('');
+  const c = cols[sel], items = order.filter(k => c.v[k]);
+  return `<section class="card"><h2>科目別の積み上げ <small>${title}</small></h2>
+  <div class="seg sm">${[['day', '日'], ['week', '週'], ['sum', '累計']].map(([k, l]) => `<button class="${stackMode === k ? 'on' : ''}" onclick="stackMode='${k}';stackSel=null;localStorage.setItem('jn_stack','${k}');render()">${l}</button>`).join('')}</div>
+  <svg viewBox="0 0 ${W} ${H + 20}" class="stack-svg" id="stackSvg">${goalLine ? `<line x1="0" x2="${W}" y1="${y(goalLine)}" y2="${y(goalLine)}" stroke="var(--sub)" stroke-dasharray="4 4"/><text x="${W - 2}" y="${y(goalLine) - 4}" text-anchor="end" font-size="10" fill="var(--sub)" stroke="var(--card)" stroke-width="3" paint-order="stroke">目標 ${hh(goalLine)}h</text>` : ''}${bars}</svg>
+  <div class="row"><b>${c.full}</b><b>${hmStr(c.tot)}</b></div>
+  <div class="legend">${items.length ? items.map(k => `<span><i style="background:${subjColor(k)}"></i>${esc(k)} ${hh(c.v[k])}h</span>`).join('') : '<span>記録なし</span>'}</div>
+  <p class="muted" style="margin:8px 0 0">棒を押すと、その${stackMode === 'week' ? '週' : '日'}の内訳を表示します。</p></section>`;
 }
+function bindStack() { const s = $('#stackSvg'); if (s) s.querySelectorAll('.bcol').forEach(g => g.onclick = () => { stackSel = +g.dataset.i; render(); }); }
 function todayMin() { const t = ymd(new Date()); return st.data.study.filter(s => String(s.date) === t || (typeof s.date === 'number' && ymd(serialToDate(s.date)) === t)).reduce((a, s) => a + s.min, 0); }
 
 function renderHome() {
@@ -330,12 +362,13 @@ function renderHome() {
     <div class="today">${ring(done, goal)}<div><div class="big" style="text-align:left;margin:0">${Math.floor(done / 60)}<small style="font-size:16px">時間</small>${done % 60}<small style="font-size:16px">分</small></div>
     <p class="remain ${done >= goal ? 'ok' : ''}">${remainText(done, goal)}</p></div></div>
     <div style="display:flex;gap:8px;margin-top:12px"><button style="flex:1" onclick="go('focus')">${session() ? '計測中の画面へ' : '勉強を始める'}</button></div></section>
-  ${weekCard()}${heatCard()}
+  ${mountainCard()}${stackCard()}
   <section class="card"><h2>近い予定 <small><a href="#" onclick="go('cal');return false">すべて</a></small></h2>
-    ${up.length ? up.map(e => `<div class="row"><div><span class="badge ${kindCls(e.k)}">${e.k}</span> ${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''}</div><b style="white-space:nowrap">${md(e.d)}</b></div>`).join('') : '<p class="muted">受験校リストに日程を入れると、ここに表示されます。</p>'}</section>
+    ${up.length ? up.map(e => evLine(e, true)).join('') : '<p class="muted">受験校リストに日程を入れると、ここに表示されます。</p>'}</section>
   ${a ? `<section class="card"><h2>${esc(a.theme || 'ヒント')} <small>確認済み ${esc(a.checked)}</small></h2><p style="margin:0 0 8px">${esc(a.body)}</p>
     <p class="src muted">出典：<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a>（${esc(a.ch)}${a.views ? '・再生' + esc(a.views) : ''}）</p></section>` : ''}
   <section class="card">${syncBadge()}</section>`;
+  bindStack();
 }
 /* ---------- 受験校・手続き ---------- */
 function isTent(x) { return !x[20] || x[20] === '検討中'; }
@@ -365,6 +398,9 @@ function setDecided(row) { enqueue({ type: 'status', row, state: '確定', targe
 function schoolName(x) { return `${x[3]} ${x[4] || ''}${x[5] ? ' ' + x[5] : ''}`; }
 
 /* ---------- カレンダー（月・週・行・A票） ---------- */
+function evLine(e, withDate) { // 種別バッジ（幅をそろえて左寄せ）｜名前｜あと○日（右寄せ）
+  return `<div class="evl ${withDate ? '' : 'nod'} ${e.tent ? 'tentrow' : ''}">${withDate ? `<span class="evd"><span>${e.d.getMonth() + 1}/</span><b>${e.d.getDate()}</b><small>${wd[e.d.getDay()]}</small></span>` : ''}<span class="badge kb ${e.k.includes('締切') ? 'warn' : e.k === '試験' ? '' : 'gray'} ${e.tent ? 'tentb' : ''}">${e.k}${e.tent ? '<small>仮</small>' : ''}</span><span class="evn">${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''}</span><span class="evr">${limTag(e.d)}</span></div>`;
+}
 let calView = localStorage.getItem('jn_calview') || 'row', calM = null, calW = null;
 function renderCal() {
   header('カレンダー', examCount());
@@ -387,14 +423,21 @@ function renderCal() {
     }
     body = `<section class="card"><h2><button class="plain" onclick="calM=new Date(${y},${m - 1},1);render()">‹</button>${y}年${m + 1}月<button class="plain" onclick="calM=new Date(${y},${m + 1},1);render()">›</button></h2><div class="month">${g}</div>
       <p class="muted" style="margin:8px 0 0">塗り＝試験（決定）、点線＝試験（仮置き）、点＝締切・発表</p></section>
-      <section class="card">${inM.length ? inM.map(evRow).join('') : '<p class="muted">この月の予定はありません。</p>'}</section>`;
-  } else if (calView === 'week') {
-    if (!calW) { calW = new Date(t0); calW.setDate(t0.getDate() - ((t0.getDay() + 6) % 7)); }
-    const days = [...Array(7)].map((_, i) => { const d = new Date(calW); d.setDate(calW.getDate() + i); return d; });
-    const prev = new Date(calW); prev.setDate(prev.getDate() - 7); const next = new Date(calW); next.setDate(next.getDate() + 7);
-    body = `<section class="card"><h2><button class="plain" onclick="calW=new Date(${+prev});render()">‹</button>${md(days[0])}〜${md(days[6])}<button class="plain" onclick="calW=new Date(${+next});render()">›</button></h2>
-      ${days.map(d => { const es = ev.filter(e => +e.d === +d); return `<div class="row ${+d === +t0 ? 'tdrow' : ''}"><b style="white-space:nowrap">${d.getDate()} ${wd[d.getDay()]}</b><div style="text-align:right">${es.length ? es.map(e => `<div>${badge(e)} ${esc(e.name)} ${limTag(e.d)}</div>`).join('') : '<span class="muted">予定なし</span>'}</div></div>`; }).join('')}</section>
-      <p class="muted" style="text-align:center"><button class="plain" onclick="const t=today0();calW=new Date(t);calW.setDate(t.getDate()-((t.getDay()+6)%7));render()">今週に戻る</button></p>`;
+      <section class="card">${inM.length ? inM.map(e => evLine(e, true)).join('') : '<p class="muted">この月の予定はありません。</p>'}</section>`;
+  } else if (calView === 'week') { // 今週から最後の予定まで連続スクロール。日付は一の位をそろえ、同じ日の予定は行を分けて表示
+    const mon = new Date(t0); mon.setDate(t0.getDate() - ((t0.getDay() + 6) % 7));
+    const lastD = ev.reduce((m, e) => e.d > m ? e.d : m, t0), end = new Date(Math.max(+lastD, +t0 + 27 * 864e5));
+    let html = '', d = new Date(mon);
+    while (d <= end) {
+      const ws = new Date(d), we = new Date(d); we.setDate(we.getDate() + 6);
+      const days = [...Array(7)].map((_, i) => { const x = new Date(ws); x.setDate(ws.getDate() + i); return x; });
+      const cnt = ev.filter(e => e.d >= ws && e.d <= we).length;
+      if (!cnt) { html += `<div class="wkempty">${md(ws)}〜${md(we)}<span>予定なし</span></div>`; d.setDate(d.getDate() + 7); continue; }
+      html += `<section class="card wk"><h2 class="wkh">${md(ws)}〜${md(we)} <small>${cnt ? cnt + '件' : '予定なし'}</small></h2>${days.map(x => { const es = ev.filter(e => +e.d === +x), hol = x.getDay() === 0 ? 'sun' : x.getDay() === 6 ? 'sat' : '';
+        return `<div class="wday ${+x === +t0 ? 'tdrow' : ''} ${es.length ? '' : 'empty'}"><span class="wdn ${hol}"><b>${x.getDate()}</b><small>${wd[x.getDay()]}</small></span><div class="wev">${es.length ? es.map(e => evLine(e)).join('') : '<span class="muted">—</span>'}</div></div>`; }).join('')}</section>`;
+      d.setDate(d.getDate() + 7);
+    }
+    body = `<div class="weeklist">${html}<p class="muted">点線のバッジ＝仮置きの学校</p></div>`;
   } else if (calView === 'row') {
     const sch = st.data.schools.filter(o => o.x[20] !== '辞退').map(o => ({ o, ex: serialToDate(o.x[2]), ps: procState(o.x) })).sort((a, b) => (a.ex || 9e15) - (b.ex || 9e15));
     body = sch.length ? sch.map(({ o, ex, ps }) => { const x = o.x, tent = isTent(x);
@@ -529,7 +572,7 @@ function tick() {
   clearTimeout(tickH);
   const run = session(), ex = load(LS.exam, null);
   const f = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ':' : ''}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
-  if (run && $('#sw')) { $('#sw').textContent = f(Date.now() - run.t); const d = todayMin() + Math.floor((Date.now() - run.t) / 6e4); if ($('#live')) $('#live').textContent = `今日 ${hmStr(d)}・${remainText(d, goalMin())}`; }
+  if (run && $('#sw')) { $('#sw').textContent = f(Date.now() - run.t); const d = todayMin() + Math.floor((Date.now() - run.t) / 6e4); if ($('#live')) { const c = climb(st.data.study.reduce((a, s) => a + s.min, 0) + Math.floor((Date.now() - run.t) / 6e4)); $('#live').textContent = `今日 ${hmStr(d)}・${remainText(d, goalMin())}｜${c.name} ${c.stage}合目（次まで${hmStr(Math.max(1, Math.ceil(c.toStage)))}）`; } }
   if (ex && $('#cd')) { const left = ex.end - Date.now(); $('#cd').textContent = f(left); if (left <= 0) return endExam(true); }
   if ((run || ex) && st.tab === 'focus') tickH = setTimeout(tick, 500);
 }
