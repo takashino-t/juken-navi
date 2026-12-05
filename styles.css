@@ -171,7 +171,7 @@ button.xs{font-size:11px;padding:2px 6px}
 .ap-t .kh{font-size:11px;vertical-align:middle;background:var(--pri-bg)}.ap-t .dh{font-size:10px;line-height:1.2;vertical-align:bottom;padding:3px 0}.ap-t .dh i{font-style:normal;display:block;color:var(--pri2);font-weight:700}.ap-t .dh small{font-size:9px}
 .ap-t .dh.sat{color:var(--pri)}.ap-t .dh.sun{color:var(--bad)}
 .ap-t tr.tall td{height:118px;overflow:hidden}.ap-t tr.mid td{height:84px}.ap-t tr.small td{height:22px;font-size:9.5px;vertical-align:middle;white-space:nowrap;overflow:hidden}
-.ap-t .vt{display:block;width:1.1em;margin:0 auto;word-break:break-all;overflow-wrap:anywhere;line-height:1.08;font-size:11px;text-align:center;max-height:112px;overflow:hidden;padding-top:2px}.ap-t tr.mid .vt{max-height:80px}
+.ap-t .vt{white-space:normal;display:block;width:1.1em;margin:0 auto;word-break:break-all;overflow-wrap:anywhere;line-height:1.08;font-size:11px;text-align:center;max-height:112px;overflow:hidden;padding-top:2px}.ap-t tr.mid .vt{max-height:80px}
 .ap-t tr.rk td{height:20px;vertical-align:middle}.ap-t td.tentc{background:repeating-linear-gradient(135deg,transparent 0 4px,rgba(143,152,199,.18) 4px 6px);color:var(--sub)}
 .mk{font-size:13px}.mk sup{font-size:8px}
 @media (max-width:1099px){.ap-body{grid-template-columns:minmax(0,1fr)}.ap-left{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}}
