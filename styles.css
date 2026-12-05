@@ -138,3 +138,4 @@ table.ahyo th,table.ahyo td{min-width:76px;text-align:center}table.ahyo .tentc{b
 }
 
 #view.cal-week{display:block}#view.cal-week>.seg{margin-bottom:12px}
+@media (min-width:768px){.wrow .wday.tdrow{margin:0;padding:4px 5px 8px;border-radius:0}.wrow .wdn small{display:none}}
