@@ -1,0 +1,150 @@
+/**
+ * Claude連携（正本シートの Apps Script に「Claude連携」という名前で追加する）
+ * 1) A票（紙様式）: 受験校リストから、紙のA票と同じ並び（共テ利用10列＋1/25〜2/28の日付固定列＋3月以降）で自動作成
+ *    - 同じ日に2つ以上ある場合は、紙のルールどおり近くの空き日程の列に入れ、「実施日」の行に本当の日付を表示
+ *    - 難易度はランク（MI・M・0〜7）の行に ○（共テ利用）/●（個別）と（志望順位）を表示
+ * 2) Claudeが Drive「受験管理/Claude連携」に置いたデータ（要項データ・アドバイス・Claude提案）をシートへ取り込む
+ * 初回だけ installSyncTrigger を実行（以後15分ごとに自動）。すぐ反映したいときは syncNow を実行。
+ */
+const SYNC_FOLDER_ID = '1o5tekO1TFhSYZZpgwUkdpvkI_sZHCDVw'; // Drive「受験管理/Claude連携」
+const PAPER_SHEET = 'A票（紙様式）';
+
+function installSyncTrigger() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'syncNow').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('syncNow').timeBased().everyMinutes(15).create();
+  PropertiesService.getDocumentProperties().deleteProperty('paperHash');
+  syncNow();
+}
+
+function syncNow() {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(30000)) return;
+  try { importClaudeData(); buildPaperA(); } finally { lock.releaseLock(); }
+}
+
+/* ---------------- A票（紙様式） ---------------- */
+const RANKS = [['MI', 72.5], ['M', 70], ['0', 67.5], ['1', 65], ['2', 62.5], ['3', 60], ['4', 57.5], ['5', 55], ['6', 52.5], ['7', 50], ['8以下', -1e9]];
+function rankIndex(v) { if (v === '' || v == null || isNaN(v) || v === 0) return -1; for (let i = 0; i < RANKS.length; i++) if (v >= RANKS[i][1]) return i; return RANKS.length - 1; }
+
+/** 純粋関数：受験校リストの行 → 列への配置（テスト可能） */
+function placeExams(rows, year) {
+  const start = new Date(year, 0, 25), days = 35; // 1/25〜2/28
+  const dayIdx = d => Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - start) / 864e5);
+  const live = rows.filter(r => r[3] && r[20] !== '辞退');
+  const kyotsu = live.filter(r => r[1] === '共テ利用').sort((a, b) => (dateNum(a[8]) - dateNum(b[8])) || (num(a[15]) - num(b[15])));
+  const other = live.filter(r => r[1] !== '共テ利用').sort((a, b) => (dateNum(a[2]) - dateNum(b[2])) || (num(a[15]) - num(b[15])));
+  const slots = new Array(days).fill(null), extra = [];
+  for (const r of other) {
+    const d = r[2] instanceof Date ? r[2] : null, i = d ? dayIdx(d) : -1;
+    if (i < 0 || i >= days) { extra.push({ r, shifted: false }); continue; }
+    let j = -1;
+    for (let k = i; k < days; k++) if (!slots[k]) { j = k; break; }
+    if (j < 0) for (let k = i - 1; k >= 0; k--) if (!slots[k]) { j = k; break; }
+    if (j < 0) extra.push({ r, shifted: true }); else slots[j] = { r, shifted: j !== i };
+  }
+  return { kyotsu, slots, extra, start, days };
+}
+function num(v) { return v === '' || v == null || isNaN(v) ? 999 : Number(v); }
+function dateNum(v) { return v instanceof Date ? v.getTime() : 9e15; }
+function md(v) { return v instanceof Date ? (v.getMonth() + 1) + '/' + v.getDate() : (v || ''); }
+
+function buildPaperA() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const src = ss.getSheetByName('受験校リスト');
+  const rows = src.getRange(6, 1, 200, 26).getValues();
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(rows)));
+  const props = PropertiesService.getDocumentProperties();
+  let sh = ss.getSheetByName(PAPER_SHEET);
+  if (sh && props.getProperty('paperHash') === hash) return; // 変更なし
+  const year = 2027;
+  const p = placeExams(rows, year);
+  const K = Math.max(10, p.kyotsu.length), E = Math.max(4, p.extra.length);
+  const C0 = 4, D0 = C0 + K, X0 = D0 + p.days, NC = X0 + E - 1; // 列番号（1始まり）
+  const R0 = 14, NR = R0 + RANKS.length - 1; // ランク開始行・最終行
+  if (!sh) sh = ss.insertSheet(PAPER_SHEET, 2);
+  if (sh.getMaxColumns() < NC) sh.insertColumnsAfter(sh.getMaxColumns(), NC - sh.getMaxColumns());
+  if (sh.getMaxRows() < NR) sh.insertRowsAfter(sh.getMaxRows(), NR - sh.getMaxRows());
+  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart(); sh.clear();
+
+  const v = []; for (let r = 0; r < NR; r++) v.push(new Array(NC).fill(''));
+  const set = (r, c, x) => { v[r - 1][c - 1] = x; };
+  set(1, 1, '2027年度（A票）受験予定カレンダー ── 紙様式（自動作成）');
+  set(2, 1, '※この表は「受験校リスト」から自動で作られます（直接入力しない）。最終更新 ' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm') + '　※入試日程・科目は各大学の2027年度募集要項で確認');
+  set(1, D0 + 20, '提出締切日：12月15日（火）');
+  const labels = { 3: '試験日', 4: '実施日（ずらした場合）', 5: '大学名', 6: '学部', 7: '学科', 8: '方式', 9: '地方試験地', 10: '出願締切日', 11: '合格発表日', 12: '入学手続締切日' };
+  Object.keys(labels).forEach(r => set(+r, 1, labels[r]));
+  set(13, 1, '得点率'); set(13, 2, '偏差値'); set(13, 3, 'ランク'); set(13, C0, '難易度（ランク）　○＝共テ利用　●＝個別　（ ）＝志望順位');
+  RANKS.forEach((rk, i) => { const r = R0 + i; set(r, 3, rk[0]); if (rk[1] > 0) { set(r, 2, rk[1].toFixed(1)); set(r, 1, (rk[1] * 2 - 50).toFixed(0) + '%'); } });
+  set(3, C0, '共通テスト利用入試（私立大学）');
+  const wd = '日月火水木金土';
+  for (let i = 0; i < p.days; i++) { const d = new Date(p.start.getTime() + i * 864e5); set(3, D0 + i, (d.getDate() === 1 || i === 0 ? (d.getMonth() + 1) + '/' : '') + d.getDate() + '\n' + wd[d.getDay()]); }
+  set(3, X0, '3月以降・その他');
+  const fill = (c, r, shifted) => {
+    set(5, c, r[3]); set(6, c, r[4]); set(7, c, r[5]); set(8, c, r[6]); set(9, c, r[7]);
+    set(10, c, md(r[8]) + (r[9] ? '\n' + String(r[9]).replace('消印有効', '消印').replace('Web完了', 'Web') : ''));
+    set(11, c, md(r[10])); set(12, c, md(r[11]));
+    if (shifted || c >= X0) set(4, c, md(r[2]));
+    const ri = rankIndex(Number(r[24]));
+    if (ri >= 0) set(R0 + ri, c, (r[1] === '共テ利用' ? '○' : '●') + (r[15] !== '' && r[15] != null ? '(' + r[15] + ')' : ''));
+  };
+  p.kyotsu.forEach((r, i) => fill(C0 + i, r, false));
+  p.slots.forEach((s, i) => { if (s) fill(D0 + i, s.r, s.shifted); });
+  p.extra.forEach((s, i) => fill(X0 + i, s.r, s.shifted));
+  sh.getRange(1, 1, NR, NC).setValues(v);
+
+  // 体裁
+  const all = sh.getRange(3, 1, NR - 2, NC);
+  all.setBorder(true, true, true, true, true, true, '#000000', SpreadsheetApp.BorderStyle.SOLID).setFontSize(9).setHorizontalAlignment('center').setVerticalAlignment('middle').setWrap(true);
+  sh.getRange(1, 1).setFontSize(14).setFontWeight('bold');
+  sh.getRange(2, 1).setFontSize(9).setFontColor('#C00000');
+  sh.getRange(1, D0 + 20).setFontWeight('bold');
+  for (let r = 3; r <= 12; r++) sh.getRange(r, 1, 1, 3).merge();
+  sh.getRange(3, 1, 10, 3).setBackground('#000000').setFontColor('#FFFFFF').setFontWeight('bold');
+  sh.getRange(9, 1, 4, 3).setBackground('#F2F2F2').setFontColor('#000000');
+  sh.getRange(13, 1, 1, NC).setBackground('#000000').setFontColor('#FFFFFF').setFontWeight('bold');
+  sh.getRange(13, C0, 1, NC - C0 + 1).merge().setHorizontalAlignment('left');
+  sh.getRange(R0, 1, RANKS.length, 3).setBackground('#F2F2F2').setFontColor('#000000');
+  sh.getRange(3, C0, 1, K).merge().setFontWeight('bold').setBackground('#DDEBF7');
+  sh.getRange(3, X0, 1, E).merge().setBackground('#F2F2F2');
+  sh.getRange(5, C0, 4, NC - C0 + 1).setVerticalText(true).setVerticalAlignment('top');
+  sh.getRange(R0, C0, RANKS.length, NC - C0 + 1).setFontSize(10).setFontWeight('bold');
+  sh.getRange(4, C0, 1, NC - C0 + 1).setFontColor('#C00000');
+  for (let i = 0; i < p.days; i++) { const d = new Date(p.start.getTime() + i * 864e5), c = sh.getRange(3, D0 + i); if (d.getDay() === 0) c.setFontColor('#C00000'); if (d.getDay() === 6) c.setFontColor('#0070C0'); }
+  sh.setColumnWidths(1, 2, 38); sh.setColumnWidth(3, 40); sh.setColumnWidths(C0, NC - C0 + 1, 24);
+  sh.setRowHeight(3, 32); sh.setRowHeights(5, 1, 110); sh.setRowHeights(6, 1, 80); sh.setRowHeights(7, 1, 90); sh.setRowHeights(8, 1, 80); sh.setRowHeights(10, 1, 30);
+  sh.setFrozenRows(3); sh.setFrozenColumns(3);
+  sh.getRange(1, D0, NR, 1).setBorder(null, true, null, null, null, null, '#000000', SpreadsheetApp.BorderStyle.SOLID_THICK);
+  props.setProperty('paperHash', hash);
+}
+
+/* ---------------- Claudeからのデータ取り込み ---------------- */
+// ファイル形式（JSON）: {"sheet":"要項データ","mode":"upsert|append|replace","keyCols":[0,1,2,3,4],"rows":[[...],...]}
+function importClaudeData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const folder = DriveApp.getFolderById(SYNC_FOLDER_ID);
+  const files = folder.getFiles(), todo = [];
+  while (files.hasNext()) { const f = files.next(); if (/\.json$/i.test(f.getName()) && f.getName().indexOf('済_') !== 0) todo.push(f); }
+  todo.sort((a, b) => a.getName() < b.getName() ? -1 : 1);
+  const log = ss.getSheetByName('変更履歴');
+  for (const f of todo) {
+    let msg;
+    try {
+      const d = JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+      const sh = ss.getSheetByName(d.sheet); if (!sh) throw new Error('シートがありません: ' + d.sheet);
+      const w = sh.getLastColumn(), rows = (d.rows || []).map(r => { const x = r.slice(0, w).map(c => c == null ? '' : c); while (x.length < w) x.push(''); return x; });
+      const last = sh.getLastRow();
+      let cur = last > 1 ? sh.getRange(2, 1, last - 1, w).getValues() : [];
+      if (d.mode === 'replace') cur = rows;
+      else if (d.mode === 'upsert') {
+        const kc = d.keyCols || [0], key = r => kc.map(i => String(r[i]).trim()).join('｜');
+        const pos = new Map(cur.map((r, i) => [key(r), i]));
+        rows.forEach(r => { const k = key(r); if (pos.has(k)) cur[pos.get(k)] = r; else { pos.set(k, cur.length); cur.push(r); } });
+      } else cur = cur.concat(rows);
+      if (last > 1) sh.getRange(2, 1, last - 1, w).clearContent();
+      if (cur.length) sh.getRange(2, 1, cur.length, w).setNumberFormat('@').setValues(cur.map(r => r.map(c => String(c))));
+      msg = `${rows.length}件（${d.mode}）`;
+      f.setName('済_' + f.getName());
+    } catch (e) { msg = 'エラー: ' + e.message; }
+    if (log) log.appendRow([Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss'), 'Claude取込', f.getName(), msg, 'Claude']);
+  }
+}
