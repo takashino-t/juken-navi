@@ -1,0 +1,421 @@
+'use strict';
+/* 受験ナビ（PWA）
+ * 正本: Googleスプレッドシート（APP_CONFIG.SHEET_ID）。端末には表示用キャッシュと「送信待ち」だけを置く。
+ * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
+ */
+const CFG = window.APP_CONFIG || {};
+const SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
+const API = 'https://sheets.googleapis.com/v4/spreadsheets/';
+const LS = { cache: 'jn_cache', queue: 'jn_queue', meta: 'jn_meta', session: 'jn_session', exam: 'jn_exam', tab: 'jn_tab' };
+
+/* ---------- シート定義（無ければ初回ログイン時に自動作成） ---------- */
+const SHEETS = {
+  'プロフィール': ['項目', '値', '更新日時'],
+  '勉強記録': ['記録ID', '日付', '開始時刻', '分', '科目', '種別', 'メモ', '端末'],
+  '変更履歴': ['日時', '操作', '対象', '内容', '端末'],
+  'アドバイス': ['ID', '表示状況', 'テーマ', '本文', '出典タイトル', 'URL', 'チャンネル', '再生数', '公開日', '確認日', '判定理由', '対象時期'],
+  'Claude提案': ['提案日', '大学', '学部', '学科', '方式', '提案理由', '出典URL', '状態', '回答日'],
+  '要項データ': ['大学', '学部', '学科', '方式', '項目', '値', '注釈（原文）', '出典URL', '資料名', 'ページ', '要項PDF', '年度', '確認日', '確認者', '照合状態'],
+  '比較表': null,
+  '保存状況': ['最終バックアップ', 'バックアップURL', 'バックアップフォルダURL', '保持日数']
+};
+const K = '要項データ!';
+const KEY = `${K}A2:A&"｜"&${K}B2:B&"｜"&${K}C2:C&"｜"&${K}D2:D`;
+const COMPARE_FORMULAS = [[
+  '項目＼大学｜学部｜学科｜方式',
+  `=IFERROR(TRANSPOSE(UNIQUE(FILTER(${KEY},${K}A2:A<>""))),"")`
+], [
+  `=IFERROR(UNIQUE(FILTER(${K}E2:E,${K}E2:E<>"")),"")`,
+  `=IFERROR(MAKEARRAY(COUNTA(A2:A),COUNTA(B1:1),LAMBDA(r,c,IFERROR(TEXTJOIN(" / ",TRUE,FILTER(${K}F2:F&IF(${K}G2:G<>"","（注："&${K}G2:G&"）",""),${KEY}=INDEX(B1:1,c),${K}E2:E=INDEX(A2:A,r))),""))),"")`
+]];
+
+/* ---------- 選択肢 ---------- */
+const SUBJECTS = ['英語', '現代文', '古文', '漢文', '日本史', '世界史', '地理', '公共', '政治・経済', '倫理', '数学IA', '数学IIBC', '情報', '小論文'];
+const KYOTSU = ['英語R', '英語L', '国語', '数学IA', '数学IIBC', '歴史総合,日本史探究', '歴史総合,世界史探究', '地理総合,地理探究', '公共,倫理', '公共,政治・経済', '地理総合/歴史総合/公共', '物理基礎/化学基礎/生物基礎/地学基礎（2つ）', '情報I', '受験しない'];
+const FIELDS = ['法', '経済', '商・経営', '文', '社会', '国際・外国語', '総合政策・情報', '教育', 'その他'];
+const MOSHI = [ // 共通テストの試験時間（分）。模試タイマーの初期値。2027年度は要項で再確認
+  ['英語R', 80], ['英語L', 60], ['国語', 90], ['数学IA', 70], ['数学IIBC', 70], ['地歴公民1科目', 60], ['地歴公民2科目', 130], ['情報I', 60], ['任意', 30]];
+const NOISES = [['ブラウン', 'brown'], ['ピンク', 'pink'], ['ホワイト', 'white']];
+
+/* ---------- 状態 ---------- */
+const st = {
+  token: null, tokenExp: 0, tokenClient: null, demo: !CFG.CLIENT_ID,
+  data: load(LS.cache, { profile: {}, schools: [], study: [], advice: [], proposals: [], yoko: [], backup: [] }),
+  queue: load(LS.queue, []),
+  meta: load(LS.meta, { lastRead: null, lastWrite: null, lastError: null }),
+  tab: localStorage.getItem(LS.tab) || 'home',
+  onboard: 0, draft: null, noise: null
+};
+function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
+function save(k, v) { localStorage.setItem(k, JSON.stringify(v)); }
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const nowStr = () => { const d = new Date(); return `${ymd(d)} ${hm(d)}:${pad(d.getSeconds())}`; };
+const device = () => /iPad/.test(navigator.userAgent) ? 'iPad' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'その他';
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const wd = '日月火水木金土';
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
+function serialToDate(v) { // シートの日付（シリアル値 or 文字列）→ Date
+  if (v === '' || v == null) return null;
+  if (typeof v === 'number') return new Date(Math.round((v - 25569) * 864e5) + new Date().getTimezoneOffset() * 6e4);
+  const m = String(v).match(/(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+}
+const md = d => d ? `${d.getMonth() + 1}/${d.getDate()}（${wd[d.getDay()]}）` : '';
+
+/* ---------- 認証（Google Identity Services） ---------- */
+function initAuth() {
+  if (st.demo || !window.google?.accounts?.oauth2) return false;
+  if (!st.tokenClient) st.tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: CFG.CLIENT_ID, scope: SCOPE,
+    callback: r => {
+      if (r.error) { toast('ログインできませんでした'); return; }
+      st.token = r.access_token; st.tokenExp = Date.now() + (r.expires_in - 60) * 1000;
+      localStorage.setItem(LS.session, '1');
+      syncAll();
+    }
+  });
+  return true;
+}
+function signIn(silent) { if (!initAuth()) { toast('ログイン部品を読み込み中です。少し待って再度押してください'); return; } st.tokenClient.requestAccessToken({ prompt: silent ? '' : 'select_account' }); }
+const authed = () => st.token && Date.now() < st.tokenExp;
+
+/* ---------- Sheets API ---------- */
+async function api(path, opt = {}) {
+  const r = await fetch(API + CFG.SHEET_ID + path, { ...opt, headers: { Authorization: 'Bearer ' + st.token, 'Content-Type': 'application/json' } });
+  if (!r.ok) { const t = await r.text(); throw new Error(r.status + ' ' + t.slice(0, 200)); }
+  return r.json();
+}
+async function ensureSheets() {
+  const meta = await api('?fields=sheets.properties(title,sheetId)');
+  const have = new Set(meta.sheets.map(s => s.properties.title));
+  const missing = Object.keys(SHEETS).filter(t => !have.has(t));
+  if (!missing.length) return;
+  const res = await api(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests: missing.map(title => ({ addSheet: { properties: { title, gridProperties: { frozenRowCount: 1 } } } })) }) });
+  const data = missing.map(t => t === '比較表' ? { range: '比較表!A1:B2', values: COMPARE_FORMULAS } : { range: `${t}!A1`, values: [SHEETS[t]] });
+  await api('/values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data }) });
+  const yid = res.replies.map(r => r.addSheet?.properties).find(p => p?.title === '要項データ')?.sheetId;
+  if (yid != null) await api(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests: [{ addConditionalFormatRule: { index: 0, rule: { ranges: [{ sheetId: yid, startRowIndex: 1, startColumnIndex: 0, endColumnIndex: 15 }], booleanRule: { condition: { type: 'CUSTOM_FORMULA', values: [{ userEnteredValue: `=AND($L2<>"",NOT(REGEXMATCH(TO_TEXT($L2),"${CFG.TARGET_YEAR}")))` }] }, format: { backgroundColor: { red: 0.99, green: 0.87, blue: 0.86 } } } } } }] }) });
+}
+async function readAll() {
+  const ranges = ['受験校リスト!A6:Z205', 'プロフィール!A2:C50', '勉強記録!A2:H', 'アドバイス!A2:L', 'Claude提案!A2:I', '要項データ!A2:O', '保存状況!A2:D2'];
+  const q = ranges.map(r => 'ranges=' + encodeURIComponent(r)).join('&');
+  const r = await api(`/values:batchGet?${q}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`);
+  const v = i => r.valueRanges[i].values || [];
+  const d = st.data;
+  d.schools = v(0).map((x, i) => ({ row: i + 6, x })).filter(o => o.x[3]);
+  d.profile = Object.fromEntries(v(1).filter(x => x[0]).map(x => [x[0], x[1] ?? '']));
+  d.study = v(2).map(x => ({ id: x[0], date: x[1], start: x[2], min: +x[3] || 0, subj: x[4], kind: x[5], memo: x[6] }));
+  d.advice = v(3).map(x => ({ id: x[0], show: x[1], theme: x[2], body: x[3], title: x[4], url: x[5], ch: x[6], views: x[7], pub: x[8], checked: x[9], why: x[10], when: x[11] }));
+  d.proposals = v(4).map((x, i) => ({ row: i + 2, date: x[0], univ: x[1], fac: x[2], dep: x[3], way: x[4], why: x[5], url: x[6], state: x[7] || '未確認' }));
+  d.yoko = v(5).map(x => ({ univ: x[0], fac: x[1], dep: x[2], way: x[3], item: x[4], val: x[5], note: x[6], url: x[7], doc: x[8], page: x[9], pdf: x[10], year: x[11], checked: x[12], who: x[13], state: x[14] }));
+  d.backup = v(6)[0] || [];
+  save(LS.cache, d);
+  st.meta.lastRead = nowStr(); save(LS.meta, st.meta);
+}
+
+/* ---------- 書き込み（送信待ちキュー：成功するまで端末に残す） ---------- */
+function enqueue(op) {
+  op.id = uid(); op.at = nowStr(); op.dev = device();
+  if (!st.demo) { st.queue.push(op); save(LS.queue, st.queue); } // デモは端末内表示のみ
+  applyLocal(op); render(); flush();
+}
+function applyLocal(op) { // 送信前でも画面に即反映
+  const d = st.data;
+  if (op.type === 'study') d.study.push(op.rec);
+  if (op.type === 'profile') d.profile = { ...op.profile };
+  if (op.type === 'proposal') { const p = d.proposals.find(p => p.row === op.row); if (p) p.state = op.state; }
+  save(LS.cache, d);
+}
+let flushing = false;
+async function flush() {
+  if (flushing || st.demo || !st.queue.length || !navigator.onLine) return;
+  if (!authed()) return;
+  flushing = true;
+  try {
+    while (st.queue.length) {
+      const op = st.queue[0];
+      await send(op);
+      await api('/values/' + encodeURIComponent('変更履歴!A1') + ':append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS', { method: 'POST', body: JSON.stringify({ values: [[op.at, op.type, op.target || '', op.summary || '', op.dev]] }) });
+      st.queue.shift(); save(LS.queue, st.queue);
+      st.meta.lastWrite = nowStr(); st.meta.lastError = null; save(LS.meta, st.meta);
+    }
+  } catch (e) { st.meta.lastError = nowStr() + ' ' + e.message; save(LS.meta, st.meta); }
+  flushing = false; render();
+}
+async function send(op) {
+  const app = (range, values) => api('/values/' + encodeURIComponent(range) + ':append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS', { method: 'POST', body: JSON.stringify({ values }) });
+  const put = (range, values) => api('/values/' + encodeURIComponent(range) + '?valueInputOption=USER_ENTERED', { method: 'PUT', body: JSON.stringify({ values }) });
+  if (op.type === 'study') { const r = op.rec; return app('勉強記録!A1', [[r.id, r.date, r.start, r.min, r.subj, r.kind, r.memo, op.dev]]); }
+  if (op.type === 'profile') {
+    const rows = Object.entries(op.profile).map(([k, v]) => [k, v, op.at]);
+    while (rows.length < 49) rows.push(['', '', '']); // 古い行を確実に上書き
+    return put('プロフィール!A2:C50', rows);
+  }
+  if (op.type === 'proposal') {
+    await put(`Claude提案!H${op.row}:I${op.row}`, [[op.state, op.at.slice(0, 10)]]);
+    if (op.state === '採用') { // 受験校リストの空き行（大学名が空の最初の行）へ「検討中」で追加
+      const r = await api('/values/' + encodeURIComponent('受験校リスト!D6:D205'));
+      const vals = r.values || []; let i = vals.findIndex(x => !x[0]); if (i < 0) i = vals.length;
+      if (i >= 200) throw new Error('受験校リストが満杯です');
+      const row = 6 + i, p = op.p;
+      await put(`受験校リスト!D${row}:G${row}`, [[p.univ, p.fac, p.dep, p.way]]);
+      await put(`受験校リスト!U${row}`, [['検討中']]);
+      await put(`受験校リスト!X${row}`, [['Claude提案から採用 ' + op.at.slice(0, 10)]]);
+    }
+  }
+}
+async function syncAll() {
+  if (st.demo) return;
+  if (!authed()) { render(); return; }
+  try { await ensureSheets(); await flush(); await readAll(); toast('最新の状態に更新しました'); }
+  catch (e) { st.meta.lastError = nowStr() + ' ' + e.message; save(LS.meta, st.meta); toast('更新に失敗しました（端末内の記録は保持されています）'); }
+  render();
+}
+window.addEventListener('online', () => { if (authed()) flush(); });
+
+/* ---------- 描画 ---------- */
+function header(title, right = '') {
+  const d = new Date();
+  $('#top').innerHTML = `<div><p class="date">${d.getMonth() + 1}月${d.getDate()}日（${wd[d.getDay()]}）</p><h1>${esc(title)}</h1></div>${right}`;
+}
+function examCount() {
+  const days = Math.ceil((new Date(CFG.EXAM_DATE + 'T00:00:00') - new Date(ymd(new Date()) + 'T00:00:00')) / 864e5);
+  return days >= 0 ? `<div class="count"><p>共通テストまで</p><b>${days}<span style="font-size:14px">日</span></b></div>` : '';
+}
+function render() {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
+  const needOnboard = !st.data.profile['登録日'] || st.editing;
+  $('#tabs').style.display = needOnboard ? 'none' : '';
+  if (!st.demo && !authed() && !localStorage.getItem(LS.session)) return renderLogin();
+  if (needOnboard) return renderOnboard();
+  ({ home: renderHome, cal: renderCal, plan: renderPlan, find: renderFind, focus: renderFocus, settings: renderSettings })[st.tab]();
+}
+function syncBadge() {
+  const q = st.queue.length;
+  const cls = st.demo ? 'off' : q ? 'wait' : 'ok';
+  const txt = st.demo ? 'デモ表示（保存されません）' : q ? `送信待ち ${q}件` : `保存済み ${st.meta.lastWrite || st.meta.lastRead || ''}`;
+  const login = !st.demo && !authed() ? ` <button class="plain" onclick="signIn(true)">再接続</button>` : '';
+  return `<p class="muted" style="margin:0"><span class="status-dot ${cls === 'ok' ? '' : cls}"></span>${esc(txt)}${login} <button class="plain" onclick="go('settings')">保存状況 ›</button></p>`;
+}
+function renderLogin() {
+  header('受験ナビ');
+  $('#tabs').style.display = 'none';
+  $('#view').innerHTML = `<section class="card"><h2>はじめに</h2>
+    <p>受験予定と勉強の記録は、Googleドライブの受験管理シートに保存します。端末を替えても、アプリを消しても記録は残ります。</p>
+    <button onclick="signIn(false)">Googleでログイン</button>
+    <p class="muted">家族で共有しているGoogleアカウントでログインしてください。</p></section>`;
+}
+/* 初回登録（6ステップ） */
+function renderOnboard() {
+  header('はじめの設定');
+  const p = st.draft ||= { 受講科目: [], 共テ科目: [], 志望系統: [], 志望校: '', 目標時間: '4' };
+  const s = st.onboard, steps = `<div class="steps">${[0, 1, 2, 3, 4, 5].map(i => `<i class="${i <= s ? 'on' : ''}"></i>`).join('')}</div>`;
+  const chips = (key, list) => `<div class="chips">${list.map(x => `<button class="chip ${p[key].includes(x) ? 'on' : ''}" onclick="toggleDraft('${key}','${esc(x)}')">${esc(x)}</button>`).join('')}</div>`;
+  const body = [
+    `<h2>1. いま勉強している科目</h2><p class="muted">塾・学校で受講している科目をすべて選んでください。</p>${chips('受講科目', SUBJECTS)}`,
+    `<h2>2. 共通テストで受ける科目</h2><p class="muted">未定なら、いま受ける予定のものを選んでください。後で変更できます。</p>${chips('共テ科目', KYOTSU)}`,
+    `<h2>3. 興味のある学部系統</h2>${chips('志望系統', FIELDS)}`,
+    `<h2>4. いま考えている志望校</h2><p class="muted">大学名・学部を1行に1つ。未定でも空欄でかまいません。</p><textarea rows="5" oninput="st.draft['志望校']=this.value" placeholder="例）○○大学 法学部">${esc(p.志望校)}</textarea>`,
+    `<h2>5. 1日の勉強時間の目標</h2><select onchange="st.draft['目標時間']=this.value">${[2, 3, 4, 5, 6, 7, 8, 9, 10].map(h => `<option ${String(h) === p.目標時間 ? 'selected' : ''} value="${h}">${h}時間</option>`).join('')}</select>`,
+    `<h2>6. 確認</h2>${['受講科目', '共テ科目', '志望系統'].map(k => `<p><b>${k}</b><br>${esc(p[k].join('、') || '未選択')}</p>`).join('')}<p><b>志望校</b><br>${esc(p.志望校 || '未入力').replace(/\n/g, '<br>')}</p><p><b>目標</b> 1日${esc(p.目標時間)}時間</p><p class="muted">「登録」でシートの「プロフィール」に保存し、変更履歴にも残ります。</p>`
+  ][s];
+  $('#view').innerHTML = `<section class="card">${steps}${body}<div style="display:flex;gap:8px;margin-top:16px">${st.editing && !s ? '<button class="ghost" onclick="st.editing=false;st.draft=null;render()">やめる</button>' : ''}${s ? '<button class="ghost" onclick="st.onboard--;render()">戻る</button>' : ''}<button style="flex:1" onclick="${s < 5 ? 'st.onboard++;render()' : 'finishOnboard()'}">${s < 5 ? '次へ' : '登録'}</button></div></section>`;
+}
+function toggleDraft(k, v) { const a = st.draft[k]; const i = a.indexOf(v); i < 0 ? a.push(v) : a.splice(i, 1); render(); }
+function finishOnboard() {
+  const p = st.draft, first = st.data.profile['登録日'] || ymd(new Date());
+  const profile = { 受講科目: p.受講科目.join('、'), 共テ科目: p.共テ科目.join('、'), 志望系統: p.志望系統.join('、'), 志望校: p.志望校.trim().split('\n').filter(Boolean).join('、'), 目標時間: p.目標時間, 登録日: first, 更新日: ymd(new Date()) };
+  enqueue({ type: 'profile', profile, target: 'プロフィール', summary: '初回登録・設定変更' });
+  st.draft = null; st.onboard = 0; st.editing = false; go('home'); toast(st.demo ? 'デモのため端末内のみに保存しました' : '登録しました');
+}
+function editProfile() {
+  const p = st.data.profile, sp = k => (p[k] || '').split('、').filter(Boolean);
+  st.draft = { 受講科目: sp('受講科目'), 共テ科目: sp('共テ科目'), 志望系統: sp('志望系統'), 志望校: (p.志望校 || '').split('、').join('\n'), 目標時間: String(p.目標時間 || 4) };
+  st.editing = true; st.onboard = 0; render();
+}
+/* 予定の抽出（受験校リスト → 試験・出願締切・発表・手続） */
+function events() {
+  const ev = [];
+  for (const { x } of st.data.schools) {
+    if (x[20] === '辞退') continue;
+    const name = `${x[3]} ${x[4] || ''}${x[6] ? '（' + x[6] + '）' : ''}`;
+    [[2, '試験', ''], [8, '出願締切', x[9] || ''], [10, '合格発表', ''], [11, '手続締切', '']].forEach(([c, k, sub]) => { const d = serialToDate(x[c]); if (d) ev.push({ d, k, name, sub }); });
+  }
+  return ev.sort((a, b) => a.d - b.d);
+}
+function todayMin() { const t = ymd(new Date()); return st.data.study.filter(s => String(s.date) === t || (typeof s.date === 'number' && ymd(serialToDate(s.date)) === t)).reduce((a, s) => a + s.min, 0); }
+
+function renderHome() {
+  header('今日', examCount());
+  const today = new Date(ymd(new Date()) + 'T00:00:00');
+  const up = events().filter(e => e.d >= today).slice(0, 5);
+  const goal = (+st.data.profile.目標時間 || 4) * 60, done = todayMin();
+  const adv = st.data.advice.filter(a => a.show === '表示');
+  const a = adv.length ? adv[new Date().getDate() % adv.length] : null;
+  const kindCls = k => k === '出願締切' || k === '手続締切' ? 'warn' : k === '試験' ? '' : 'gray';
+  $('#view').innerHTML = `
+  <section class="card"><h2>今日の勉強 <small>目標 ${goal / 60}時間</small></h2>
+    <div class="big">${Math.floor(done / 60)}<small style="font-size:16px">時間</small>${done % 60}<small style="font-size:16px">分</small></div>
+    <div class="bar"><i style="width:${Math.min(100, done / goal * 100)}%"></i></div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button style="flex:1" onclick="go('focus')">勉強を始める</button></div></section>
+  <section class="card"><h2>近い予定 <small><a href="#" onclick="go('cal');return false">すべて</a></small></h2>
+    ${up.length ? up.map(e => `<div class="row"><div><span class="badge ${kindCls(e.k)}">${e.k}</span> ${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''}</div><b style="white-space:nowrap">${md(e.d)}</b></div>`).join('') : '<p class="muted">受験校リストに日程を入れると、ここに表示されます。</p>'}</section>
+  ${a ? `<section class="card"><h2>${esc(a.theme || 'ヒント')} <small>確認済み ${esc(a.checked)}</small></h2><p style="margin:0 0 8px">${esc(a.body)}</p>
+    <p class="src muted">出典：<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a>（${esc(a.ch)}${a.views ? '・再生' + esc(a.views) : ''}）</p></section>` : ''}
+  <section class="card">${syncBadge()}</section>`;
+}
+function renderCal() {
+  header('カレンダー', examCount());
+  const ev = events(), today = new Date(ymd(new Date()) + 'T00:00:00');
+  const byMonth = {};
+  ev.forEach(e => { const k = `${e.d.getFullYear()}年${e.d.getMonth() + 1}月`; (byMonth[k] ||= []).push(e); });
+  $('#view').innerHTML = (Object.keys(byMonth).length ? Object.entries(byMonth).map(([m, list]) => `<section class="card"><h2>${m}</h2>${list.map(e => `<div class="row" style="${e.d < today ? 'opacity:.45' : ''}"><div><span class="badge ${e.k.includes('締切') ? 'warn' : e.k === '試験' ? '' : 'gray'}">${e.k}</span> ${esc(e.name)} <span class="muted">${esc(e.sub)}</span></div><b style="white-space:nowrap">${md(e.d)}</b></div>`).join('')}</section>`).join('')
+    : '<section class="card"><p class="muted">まだ日程がありません。受験校リスト（シート）に入力すると表示されます。</p></section>') +
+    `<section class="card"><p class="muted" style="margin:0">塾提出用のA票はシートの「A票カレンダー」で自動作成されます。<a href="https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit" target="_blank" rel="noopener">シートを開く</a></p></section>`;
+}
+let planView = 'list';
+function renderPlan() {
+  header('戦略', examCount());
+  const tabs = `<div class="chips" style="margin-bottom:4px"><button class="chip ${planView === 'list' ? 'on' : ''}" onclick="planView='list';render()">受験校</button><button class="chip ${planView === 'cmp' ? 'on' : ''}" onclick="planView='cmp';render()">要項比較</button></div>`;
+  if (planView === 'list') {
+    const rows = st.data.schools.map(o => o.x);
+    $('#view').innerHTML = tabs + `<section class="card"><h2>受験校 <small>${rows.length}校</small></h2>${rows.length ? rows.map(x => `<div class="row"><div><b>${esc(x[3])}</b> ${esc(x[4] || '')} ${esc(x[5] || '')}<br><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}</span></div><div style="text-align:right">${x[16] ? `<span class="badge ${x[16] === '安全校' ? 'ok' : x[16] === '目標校' ? 'warn' : ''}">${esc(x[16])}</span>` : ''}<br><span class="muted">${esc(x[20] || '')}</span></div></div>`).join('') : '<p class="muted">受験校リストが空です。「発見」の提案から採用するか、シートに入力してください。</p>'}</section>`;
+    return;
+  }
+  const y = st.data.yoko;
+  const keys = [...new Set(y.map(r => [r.univ, r.fac, r.dep, r.way].filter(Boolean).join('｜')))];
+  const items = [...new Set(y.map(r => r.item))];
+  const cell = (k, it) => y.filter(r => [r.univ, r.fac, r.dep, r.way].filter(Boolean).join('｜') === k && r.item === it).map(r => {
+    const old = r.year && !String(r.year).includes(CFG.TARGET_YEAR);
+    const ok = r.state === '照合済';
+    return `<div>${esc(r.val)}</div>${r.note ? `<div class="note">注：${esc(r.note)}</div>` : ''}<div class="src"><a href="${esc(r.url)}" target="_blank" rel="noopener">出典${r.page ? ' p.' + esc(r.page) : ''}</a>${r.pdf ? ` ・<a href="${esc(r.pdf)}" target="_blank" rel="noopener">要項PDF</a>` : ''} <span class="badge ${old ? 'bad' : ok ? 'ok' : 'warn'}">${old ? esc(r.year) + '（旧年度）' : ok ? '照合済' : esc(r.state || '未照合')}</span></div>`;
+  }).join('<hr>');
+  $('#view').innerHTML = tabs + (y.length ? `<section class="card"><h2>要項比較 <small>${CFG.TARGET_YEAR}年度・公式要項から転載</small></h2><div class="tbl"><table><tr><th>項目</th>${keys.map(k => `<th>${esc(k)}</th>`).join('')}</tr>${items.map(it => `<tr><th>${esc(it)}</th>${keys.map(k => `<td>${cell(k, it)}</td>`).join('')}</tr>`).join('')}</table></div><p class="muted">各欄の「出典」から公式ページ・要項PDFの該当箇所をすぐ開けます。赤は${CFG.TARGET_YEAR}年度以外の情報です。編集はシート「要項データ」で行います。</p></section>`
+    : `<section class="card"><p class="muted">要項データはまだありません。志望校が決まると、Claudeが公式の最新要項から転載し、出典付きでシートに追加します。</p></section>`);
+}
+function renderFind() {
+  header('発見', examCount());
+  const ps = st.data.proposals.slice().reverse();
+  $('#view').innerHTML = `<section class="card"><h2>Claudeからの提案 <small>${ps.filter(p => p.state === '未確認').length}件 未確認</small></h2>
+  ${ps.length ? ps.map(p => `<div class="row" style="align-items:flex-start"><div style="flex:1"><b>${esc(p.univ)}</b> ${esc(p.fac)} ${esc(p.dep)} <span class="badge">${esc(p.way)}</span><p style="margin:6px 0">${esc(p.why)}</p>${p.url ? `<a class="src" href="${esc(p.url)}" target="_blank" rel="noopener">公式の出典を開く</a>` : ''}</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${p.state === '未確認' ? `<button onclick="answer(${p.row},'採用')">採用</button><button class="ghost" onclick="answer(${p.row},'見送り')">見送り</button>` : `<span class="badge ${p.state === '採用' ? 'ok' : 'gray'}">${esc(p.state)}</span>`}</div></div>`).join('') : '<p class="muted">登録した科目・志望系統をもとに、Claudeが条件に合う大学・方式を探して出典付きで提案します。届くとここに表示されます。</p>'}</section>
+  <section class="card"><h2>あなたの条件</h2>${['受講科目', '共テ科目', '志望系統', '志望校'].map(k => `<p style="margin:6px 0"><span class="muted">${k}</span><br>${esc(st.data.profile[k] || '未登録')}</p>`).join('')}<button class="ghost" onclick="editProfile()">条件を変更</button></section>`;
+}
+function answer(row, state) { const p = st.data.proposals.find(p => p.row === row); enqueue({ type: 'proposal', row, state, p, target: 'Claude提案', summary: `${p.univ} ${p.fac} ${p.way} を${state}` }); toast(state === '採用' ? '受験校リストに「検討中」で追加します' : '見送りにしました'); }
+
+/* 集中：勉強時間の記録・模試タイマー・集中音 */
+function session() { return load('jn_run', null); }
+function renderFocus() {
+  header('集中', examCount());
+  const run = session(), ex = load(LS.exam, null);
+  const subs = (st.data.profile.受講科目 || SUBJECTS.join('、')).split('、').filter(Boolean);
+  $('#view').innerHTML = `
+  <section class="card"><h2>勉強時間の記録</h2>
+    ${run ? `<p class="muted" style="text-align:center;margin:0">${esc(run.subj)}</p><div class="big" id="sw">--:--</div><button style="width:100%" onclick="stopStudy()">終了して記録</button><button class="plain" style="width:100%" onclick="localStorage.removeItem('jn_run');render()">取り消す</button>`
+    : `<label>科目</label><select id="subj">${subs.map(s => `<option>${esc(s)}</option>`).join('')}</select><button style="width:100%;margin-top:12px" onclick="startStudy()">スタート</button>`}
+    <p class="muted">アプリを閉じても計測は続きます。終了時にシートの「勉強記録」へ保存します。</p></section>
+  <section class="card"><h2>模試タイマー <small>共通テストの試験時間</small></h2>
+    ${ex ? `<p class="muted" style="text-align:center;margin:0">${esc(ex.name)}</p><div class="big" id="cd">--:--</div><button class="ghost" style="width:100%" onclick="endExam()">終了</button>`
+    : `<div class="grid2">${MOSHI.map(([n, m]) => `<button class="ghost" onclick="startExam('${n}',${m})">${n}<br><small>${m}分</small></button>`).join('')}</div>`}</section>
+  <section class="card"><h2>集中音</h2><div class="chips">${NOISES.map(([n, k]) => `<button class="chip ${st.noise === k ? 'on' : ''}" onclick="toggleNoise('${k}')">${n}ノイズ</button>`).join('')}</div>
+    <p class="muted">端末内で生成した音を再生します（通信量なし）。他のアプリに切り替えても再生を続けます。</p></section>
+  <section class="card"><h2>最近の記録</h2>${st.data.study.slice(-5).reverse().map(s => `<div class="row"><div>${esc(s.subj)} <span class="muted">${esc(s.kind)}</span></div><span>${typeof s.date === 'number' ? md(serialToDate(s.date)) : esc(s.date)} ${s.min}分</span></div>`).join('') || '<p class="muted">まだ記録がありません。</p>'}</section>`;
+  tick();
+}
+function startStudy() { save('jn_run', { subj: $('#subj').value, t: Date.now() }); wake(true); render(); }
+function stopStudy() {
+  const run = session(); if (!run) return;
+  const min = Math.round((Date.now() - run.t) / 6e4); localStorage.removeItem('jn_run'); wake(false);
+  if (min < 1) { toast('1分未満のため記録しませんでした'); return render(); }
+  const s = new Date(run.t);
+  enqueue({ type: 'study', rec: { id: uid(), date: ymd(s), start: hm(s), min, subj: run.subj, kind: '学習', memo: '' }, target: '勉強記録', summary: `${run.subj} ${min}分` });
+  toast(`${run.subj} ${min}分を記録しました`);
+}
+function startExam(name, m) { save(LS.exam, { name, end: Date.now() + m * 6e4, m }); wake(true); render(); }
+function endExam(done) {
+  const ex = load(LS.exam, null); localStorage.removeItem(LS.exam); wake(false);
+  if (ex && done) { beep(); enqueue({ type: 'study', rec: { id: uid(), date: ymd(new Date()), start: hm(new Date(ex.end - ex.m * 6e4)), min: ex.m, subj: ex.name, kind: '模試演習', memo: '' }, target: '勉強記録', summary: `模試 ${ex.name}` }); toast('時間です。模試演習として記録しました'); }
+  render();
+}
+let tickH;
+function tick() {
+  clearTimeout(tickH);
+  const run = session(), ex = load(LS.exam, null);
+  const f = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ':' : ''}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
+  if (run && $('#sw')) $('#sw').textContent = f(Date.now() - run.t);
+  if (ex && $('#cd')) { const left = ex.end - Date.now(); $('#cd').textContent = f(left); if (left <= 0) return endExam(true); }
+  if ((run || ex) && st.tab === 'focus') tickH = setTimeout(tick, 500);
+}
+let wl;
+async function wake(on) { try { if (on && navigator.wakeLock) wl = await navigator.wakeLock.request('screen'); else if (wl) { wl.release(); wl = null; } } catch { } }
+function beep() { try { const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.setValueAtTime(.3, c.currentTime); o.start(); o.stop(c.currentTime + 1.2); } catch { } navigator.vibrate?.(800); }
+function noiseWav(kind) { // 30秒のノイズをWAVで生成し、<audio loop>で再生（iOSでもバックグラウンド再生しやすい方式）
+  const sr = 22050, n = sr * 30, x = new Float32Array(n); let b = 0, b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+  for (let i = 0; i < n; i++) {
+    const w = Math.random() * 2 - 1;
+    if (kind === 'white') x[i] = w * .25;
+    else if (kind === 'brown') { b = (b + .02 * w) / 1.02; x[i] = b * 3.2; }
+    else { b0 = .99886 * b0 + w * .0555179; b1 = .99332 * b1 + w * .0750759; b2 = .969 * b2 + w * .153852; b3 = .8665 * b3 + w * .3104856; b4 = .55 * b4 + w * .5329522; b5 = -.7616 * b5 - w * .016898; x[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362) * .06; b6 = w * .115926; }
+  }
+  const fade = sr; for (let i = 0; i < fade; i++) { const t = i / fade; x[i] = x[i] * t + x[n - fade + i] * (1 - t); } // つなぎ目をなめらかに
+  const len = n - fade, buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf), s = (o, str) => [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  s(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); s(36, 'data'); v.setUint32(40, len * 2, true);
+  for (let i = 0; i < len; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x[i])) * 32767, true);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+const noiseUrls = {};
+function toggleNoise(k) {
+  const a = $('#noise');
+  if (st.noise === k) { a.pause(); st.noise = null; return render(); }
+  a.src = noiseUrls[k] ||= noiseWav(k); a.play().catch(() => toast('再生できませんでした'));
+  st.noise = k;
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: NOISES.find(n => n[1] === k)[0] + 'ノイズ', artist: '受験ナビ' });
+  render();
+}
+
+/* 保存状況・設定 */
+function renderSettings() {
+  header('保存状況と設定');
+  const b = st.data.backup, sheetUrl = `https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit`;
+  $('#view').innerHTML = `
+  <section class="card"><h2>データの保存先</h2>
+    <div class="row"><span>正本（Googleシート）</span><a href="${sheetUrl}" target="_blank" rel="noopener">開く</a></div>
+    <div class="row"><span>最終読み込み</span><span>${esc(st.meta.lastRead || '—')}</span></div>
+    <div class="row"><span>最終保存</span><span>${esc(st.meta.lastWrite || '—')}</span></div>
+    <div class="row"><span>送信待ち</span><span>${st.queue.length ? `<span class="badge warn">${st.queue.length}件</span>` : '<span class="badge ok">なし</span>'}</span></div>
+    ${st.meta.lastError ? `<div class="row"><span>直近のエラー</span><span class="muted" style="text-align:right">${esc(st.meta.lastError)}</span></div>` : ''}
+    <p class="muted">送信待ちは端末内に保管され、通信が戻ると自動で送ります。記録は送信に成功するまで消えません。</p>
+    <button class="ghost" onclick="authed()?syncAll():signIn(true)" ${st.demo ? 'disabled' : ''}>今すぐ同期</button></section>
+  <section class="card"><h2>自動バックアップ</h2>
+    <div class="row"><span>最終バックアップ</span><span>${b[0] ? esc(typeof b[0] === 'number' ? serialToDate(b[0]).toLocaleString('ja-JP') : b[0]) : '未設定'}</span></div>
+    ${b[1] ? `<div class="row"><span>最新のコピー</span><a href="${esc(b[1])}" target="_blank" rel="noopener">開く</a></div>` : ''}
+    ${b[2] ? `<div class="row"><span>バックアップフォルダ</span><a href="${esc(b[2])}" target="_blank" rel="noopener">開く</a></div>` : ''}
+    <p class="muted">毎日のコピー（${esc(b[3] || 30)}日分）と毎週のExcel版を、Googleドライブの「受験管理/バックアップ」に自動保存します。シート自体にも版の履歴があります。</p></section>
+  <section class="card"><h2>登録内容</h2>${['受講科目', '共テ科目', '志望系統', '志望校', '目標時間', '登録日', '更新日'].map(k => `<div class="row"><span class="muted">${k}</span><span style="text-align:right">${esc(st.data.profile[k] || '—')}</span></div>`).join('')}<button class="ghost" onclick="editProfile()">変更する</button></section>
+  <section class="card"><button class="plain" onclick="go('home')">‹ ホームへ戻る</button></section>`;
+}
+function go(t) { st.tab = t; localStorage.setItem(LS.tab, t); window.scrollTo(0, 0); render(); }
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => go(b.dataset.tab));
+
+/* 起動 */
+if (st.demo && !st.data.schools.length && !st.data.profile.登録日) st.data = demoData();
+function demoData() { // デモ表示用の架空データ（実在の大学・個人情報は含めない）
+  const d = n => { const x = new Date(); x.setDate(x.getDate() + n); return ymd(x); };
+  return {
+    profile: {}, study: [], backup: [],
+    schools: [{ row: 6, x: ['', '共テ利用', '2027-01-16', 'サンプルA大学', '法学部', '', '共テ利用', '', d(10), '必着', d(45), d(55), '', '', '', 1, '実力相応校', '', '', '', '検討中'] },
+      { row: 7, x: ['', '一般', d(70), 'サンプルB大学', '経済学部', '', '個別', '', d(30), 'Web完了', d(80), d(88), '', '', '', 2, '目標校', '', '', '', '検討中'] }],
+    advice: [{ show: '表示', theme: '覚え方', body: '読み返すより、思い出す練習（小テスト・問題演習）の方が記憶に残りやすいとされます。今日の範囲を3問だけ自分で解いてみるのも一つの方法です。', title: 'Dunlosky et al. (2013) Psychological Science in the Public Interest', url: 'https://doi.org/10.1177/1529100612453266', ch: '学術論文', checked: '（デモ）' }],
+    proposals: [{ row: 2, date: d(0), univ: 'サンプルC大学', fac: '文学部', dep: '', way: '共テ利用', why: '（デモ）登録した共テ科目で出願でき、試験日が他の予定と重ならない例です。', url: '', state: '未確認' }],
+    yoko: [{ univ: 'サンプルA大学', fac: '法学部', dep: '', way: '共テ利用', item: '出願期間', val: '（デモ）1月上旬〜中旬', note: '（デモ）最終日は必着', url: '#', page: '3', year: '2027', state: '照合済' },
+      { univ: 'サンプルB大学', fac: '経済学部', dep: '', way: '個別', item: '出願期間', val: '（デモ）1月中旬', note: '', url: '#', page: '5', year: '2026', state: '未照合' }]
+  };
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+render();
+window.addEventListener('load', () => { if (!st.demo && localStorage.getItem(LS.session)) { const t = setInterval(() => { if (window.google?.accounts?.oauth2) { clearInterval(t); initAuth(); } }, 300); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && st.tab === 'focus') tick(); });
