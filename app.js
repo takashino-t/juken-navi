@@ -427,45 +427,86 @@ function setDecided(row) { enqueue({ type: 'status', row, state: '確定', targe
 function schoolName(x) { return `${x[3]} ${x[4] || ''}${x[5] ? ' ' + x[5] : ''}`; }
 
 /* ---------- 塾提出A票（紙の様式を再現） ---------- */
-const RANKS_A = [['MI', 72.5], ['M', 70], ['0', 67.5], ['1', 65], ['2', 62.5], ['3', 60], ['4', 57.5], ['5', 55], ['6', 52.5], ['7', 50], ['8以下', -1e9]];
-const A_SUBJ = [['外国語', ['英語R', '英語L']], ['数学', ['数学IA', '数学IIBC']], ['国語', ['現代文', '古文', '漢文']], ['情報', ['情報I']],
-  ['地歴公民', ['日本史', '世界史', '地理', '公共', '倫理', '政治・経済']], ['理科', ['物理基礎', '化学基礎', '生物基礎', '地学基礎']]];
+const RANKS_A = [['MI', 72.5], ['M', 70], ['0', 67.5], ['1', 65], ['2', 62.5], ['3', 60], ['4', 57.5], ['5', 55], ['6', 52.5], ['7', 50], ['8', 47.5], ['9', 45], ['10', 42.5], ['11', 40], ['12', 37.5], ['13', 35], ['BF', -1e9]];
+const A_SCALE = [[1, '', ''], [2, '90.0', '70'], [2, '80.0', '65'], [2, '70.0', '60'], [2, '60.0', '55'], [2, '50.0', '50'], [2, '40.0', '45'], [2, '30.0', '40'], [2, '<span class="vt">（共通テスト得点率）</span>', '<span class="vt">（偏差値）</span>']];
+// [表示名, 共テで○にする登録値, 2次・一般で○にする登録値, 共テ欄が黒塗り]
+const A_SUBJ1 = [['英語', [['英語', ['英語R'], ['英語']], ['リスニング', ['英語L'], []]]], ['数学', [['数Ⅰ', [], []], ['数ⅠA', ['数学IA'], ['数学IA']], ['数Ⅱ', [], []], ['数ⅡBC', ['数学IIBC'], ['数学IIBC']], ['数Ⅲ', [], [], 1]]],
+  ['国語', [['現代文', ['国語'], ['現代文']], ['古文', ['国語'], ['古文']], ['漢文', ['国語'], ['漢文']]]], ['情報', [['情報Ⅰ', ['情報I'], ['情報']]]], ['その他', [['小論文', [], ['小論文'], 1], ['実技', [], [], 1]]]];
+const A_SUBJ2 = [['理科', ['物理基礎', '化学基礎', '生物基礎', '地学基礎', '物理', '化学', '生物', '地学'].map(s => [s, [], []])],
+  ['地歴公民', [['地理総合・地理探究', ['地理総合,地理探究'], ['地理']], ['歴史総合・日本史探究', ['歴史総合,日本史探究'], ['日本史']], ['歴史総合・世界史探究', ['歴史総合,世界史探究'], ['世界史']],
+    ['地理総合/歴史総合/公共', ['地理総合/歴史総合/公共'], []], ['公共・倫理', ['公共,倫理'], ['倫理']], ['公共・政治・経済', ['公共,政治・経済'], ['政治・経済']]]]];
+const A_CHECK = ['受験科目（国語の範囲、数学BCや Ⅲの範囲、理科（基礎）、歴史総合など）', '通うキャンパス（学年別で確認、通学時間の計算など）', '出願締切日（消印、当日必着など）', '受験日', '入学手続き締切日（一次〆切など）', '合格発表日', '出願条件（英語外部試験のスコアなど）', '取得可能な資格・免許'];
 function placeA() {
-  const year = +CFG.TARGET_YEAR, start = new Date(year, 0, 25), days = 35;
+  const year = +CFG.TARGET_YEAR, start = new Date(year, 0, 24);
+  const slots = [];
+  for (let d = new Date(start); d.getMonth() < 2; d.setDate(d.getDate() + 1)) {
+    const n = d.getMonth() === 1 && d.getDate() === 25 ? 3 : 1; // 2/25（国公立前期）は3枠
+    for (let k = 0; k < n; k++) slots.push({ d: new Date(d), g: n > 1 ? k : -1, x: null });
+  }
   const live = st.data.schools.filter(o => o.x[20] !== '辞退').map(o => o.x);
   const n = v => v === '' || v == null || isNaN(v) ? 999 : +v, dn = v => { const d = serialToDate(v); return d ? +d : 9e15; };
   const kyotsu = live.filter(x => x[1] === '共テ利用').sort((a, b) => dn(a[8]) - dn(b[8]) || n(a[15]) - n(b[15]));
   const other = live.filter(x => x[1] !== '共テ利用').sort((a, b) => dn(a[2]) - dn(b[2]) || n(a[15]) - n(b[15]));
-  const slots = Array(days).fill(null), extra = [];
+  const same = (a, b) => a.getMonth() === b.getMonth() && a.getDate() === b.getDate(), extra = [];
   for (const x of other) {
-    const d = serialToDate(x[2]), i = d ? Math.round((d - start) / 864e5) : -1;
-    if (i < 0 || i >= days) { extra.push({ x }); continue; }
-    let j = -1; for (let k = i; k < days; k++) if (!slots[k]) { j = k; break; }
-    if (j < 0) for (let k = i - 1; k >= 0; k--) if (!slots[k]) { j = k; break; }
-    if (j < 0) extra.push({ x, shifted: true }); else slots[j] = { x, shifted: j !== i };
+    const d = serialToDate(x[2]); if (!d) { extra.push({ x }); continue; }
+    const own = slots.findIndex(s => same(s.d, d)); if (own < 0) { extra.push({ x, d }); continue; }
+    let j = slots.findIndex((s, k) => k >= own && same(s.d, d) && !s.x); // 同じ日付の枠（2/25は3枠）
+    if (j < 0) { // 併願など同一受験日は空いている枠へ（近い順）
+      for (let r = 1; r < slots.length && j < 0; r++) for (const k of [own + r, own - r]) if (slots[k] && !slots[k].x && slots[k].g < 0) { j = k; break; }
+    }
+    if (j < 0) extra.push({ x, d }); else Object.assign(slots[j], { x, mv: !same(slots[j].d, d) ? d : null });
   }
-  return { kyotsu, slots, extra, start, days };
+  return { kyotsu, slots, extra };
 }
 function paperA() {
-  const p = placeA(), K = Math.max(10, p.kyotsu.length), E = Math.max(2, p.extra.length), dd = v => { const d = serialToDate(v); return d ? `${d.getMonth() + 1}/${d.getDate()}` : ''; };
-  const cols = [...Array(K)].map((_, i) => ({ kind: 'k', x: p.kyotsu[i] })).concat(p.slots.map((s, i) => { const d = new Date(p.start); d.setDate(d.getDate() + i); return { kind: 'd', d, x: s && s.x, shifted: s && s.shifted }; }), [...Array(E)].map((_, i) => ({ kind: 'e', x: p.extra[i] && p.extra[i].x })));
-  const tent = c => c.x && isTent(c.x) ? ' tentc' : '';
-  const head = cols.map((c, i) => c.kind === 'k' ? (i === 0 ? `<th class="kh" colspan="${K}">共通テスト利用入試<br>（私立大学）</th>` : '') : c.kind === 'd' ? `<th class="dh ${c.d.getDay() === 0 ? 'sun' : c.d.getDay() === 6 ? 'sat' : ''}">${c.d.getDate() === 1 || c.d.getDate() === 25 && c.d.getMonth() === 0 ? `<i>${c.d.getMonth() + 1}/</i>` : ''}${c.d.getDate()}<br><small>${wd[c.d.getDay()]}</small></th>` : (c === cols[K + p.days] ? `<th class="dh" colspan="${E}">3月以降<br>その他</th>` : '')).join('');
-  const row = (label, f, cls = '') => `<tr class="${cls}"><th class="rl" colspan="2">${label}</th>${cols.map(c => `<td class="${tent(c)}">${c.x ? f(c) : ''}</td>`).join('')}</tr>`;
+  const p = placeA(), K = Math.max(10, p.kyotsu.length), E = Math.max(2, p.extra.length), Y = +CFG.TARGET_YEAR;
+  const dd = v => { const d = serialToDate(v); return d ? `${d.getMonth() + 1}/${d.getDate()}` : ''; };
+  const cols = [...Array(K)].map((_, i) => ({ kind: 'k', x: p.kyotsu[i] })).concat(p.slots.map(s => ({ kind: 'd', ...s })), [...Array(E)].map((_, i) => ({ kind: 'e', ...(p.extra[i] || {}) })));
+  const tent = c => c.x && isTent(c.x) ? 'tentc' : '';
+  const dcls = d => d.getDay() === 0 ? ' sun' : d.getDay() === 6 ? ' sat' : '';
+  const dh = (d, m) => `${m ? `<i>${d.getMonth() + 1}/</i>` : ''}${d.getDate()}<br><small>${wd[d.getDay()]}</small>`;
+  const head = cols.map((c, i) => {
+    if (c.kind === 'k') return i === 0 ? `<th class="kh" colspan="${K}">共通テスト利用入試<br>（私立大学）</th>` : '';
+    if (c.kind === 'd') {
+      if (c.g > 0) return '';
+      if (c.mv) return `<th class="dh mv${dcls(c.mv)}">${dh(c.mv, true)}</th>`;
+      return `<th class="dh${dcls(c.d)}"${c.g === 0 ? ' colspan="3"' : ''}>${dh(c.d, c.d.getDate() === 1)}</th>`;
+    }
+    return `<th class="dh${c.d ? dcls(c.d) : ''}"><i>${c.d ? c.d.getMonth() + 1 : 3}/</i>${c.d ? `${c.d.getDate()}<br><small>${wd[c.d.getDay()]}</small>` : ''}</th>`;
+  }).join('');
   const vt = s => `<span class="vt">${esc(s || '')}</span>`;
-  const score = x => { const v = x[12] !== '' && x[12] != null ? +x[12] : x[13] !== '' && x[13] != null ? (+x[13] + 50) / 2 : NaN; if (isNaN(v) || !v) return -1; return RANKS_A.findIndex(r => v >= r[1]); };
-  const rankRows = RANKS_A.map(([r], ri) => `<tr class="rk">${ri === 0 ? `<th class="rl rk0" rowspan="${RANKS_A.length}"><span class="vt">難易度</span></th>` : ''}<th class="rn">${r}</th>${cols.map(c => `<td class="${tent(c)}">${c.x && score(c.x) === ri ? `<b class="mk">${c.x[1] === '共テ利用' ? '○' : '●'}${c.x[15] ? `<sup>${esc(c.x[15])}</sup>` : ''}</b>` : ''}</td>`).join('')}</tr>`).join('');
-  const prof = st.data.profile, kt = (prof.共テ科目 || ''), jk = (prof.受講科目 || '');
-  const has = (s, list) => list.split('、').some(v => v && (v.includes(s) || s.includes(v)));
-  const subj = `<table class="ap-subj"><tr><th>教科</th><th>科目</th><th>共テ</th><th>2次・一般</th></tr>${A_SUBJ.map(([g, l]) => l.map((v, i) => `<tr>${i ? '' : `<th rowspan="${l.length}" class="g">${g}</th>`}<td class="s">${v}</td><td>${has(v, kt) ? '○' : ''}</td><td>${has(v, jk) ? '○' : ''}</td></tr>`).join('')).join('')}</table>`;
-  return `<section class="card apaper"><div class="ap-top"><div><b>${CFG.TARGET_YEAR}年度</b>（A票）<span class="ap-title">受験予定カレンダー</span></div><div class="ap-due">提出締切日：12月15日（火）</div></div>
-  <div class="ap-body"><div class="ap-left"><div class="ap-sec"><div class="ap-h">学習科目</div>${subj}</div><div class="ap-sec"><div class="ap-h">英語外部資格スコア</div><table class="ap-blank"><tr><th>試験名</th><th>取得年月</th><th>合否</th><th>総合</th><th>R</th><th>L</th><th>W</th><th>S</th></tr><tr>${'<td></td>'.repeat(8)}</tr><tr>${'<td></td>'.repeat(8)}</tr></table>
-  <div class="ap-h">模試成績</div><table class="ap-blank"><tr><th>模試名</th><th>総合1</th><th>総合2</th><th>得点率</th></tr><tr>${'<td></td>'.repeat(4)}</tr><tr>${'<td></td>'.repeat(4)}</tr></table></div></div>
-  <div class="ap-grid"><table class="ap-t"><tr><th class="rl blk" colspan="2">試験日</th>${head}</tr>
-  ${row('実施日', c => c.shifted ? dd(c.x[2]) : '', 'small')}
-  ${row('大学名', c => vt(c.x[3]), 'tall blk')}${row('学部', c => vt(c.x[4]), 'tall blk')}${row('学科', c => vt(c.x[5]), 'tall blk')}${row('方式', c => vt(c.x[6]), 'mid blk')}
+  const row = (label, f, cls = '', lc = '') => `<tr class="${cls}"><th class="rl ${lc}" colspan="4">${label}</th>${cols.map(c => `<td class="${tent(c)}">${c.x ? f(c) : ''}</td>`).join('')}</tr>`;
+  const score = x => { const v = x[12] !== '' && x[12] != null && +x[12] ? +x[12] : x[13] !== '' && x[13] != null && +x[13] ? (+x[13] + 50) / 2 : NaN; return isNaN(v) ? -1 : RANKS_A.findIndex(r => v >= r[1]); };
+  const R = RANKS_A.length;
+  const cell = (c, ri) => {
+    if (!c.x) return ''; const s = score(c.x); if (s < 0) return '';
+    const mk = c.x[1] === '共テ利用' ? '○' : '●', o = c.x[15] !== '' && c.x[15] != null ? `(${esc(c.x[15])})` : '';
+    if (ri === s) return `<b class="mk">${mk}</b>${s === R - 1 && o ? `<small class="ord">${o}</small>` : ''}`;
+    if (ri === s + 1 && o) return `<small class="ord">${o}</small>`;
+    return '';
+  };
+  let sc = 0; const scaleAt = {}; A_SCALE.forEach(a => { scaleAt[sc] = a; sc += a[0]; });
+  const rankRows = RANKS_A.map(([r], ri) => `<tr class="rk">${ri === 0 ? `<th class="rk0" rowspan="${R}"><span class="vt">↓難易度（ランク）・得点率↑</span></th>` : ''}${scaleAt[ri] ? `<th class="sc" rowspan="${scaleAt[ri][0]}">${scaleAt[ri][1]}</th><th class="sc" rowspan="${scaleAt[ri][0]}">${scaleAt[ri][2]}</th>` : ''}<th class="rn">${r}</th>${cols.map(c => `<td class="${tent(c)}">${cell(c, ri)}</td>`).join('')}</tr>`).join('');
+  const subjRows = [...Array(12)].map((_, i) => `<tr class="sj">${i === 0 ? `<th class="rk0" rowspan="12"><span class="vt">入試科目（配点）</span></th>` : ''}<th class="sjn" colspan="3"></th>${cols.map(c => `<td class="${tent(c)}"></td>`).join('')}</tr>`).join('');
+  const judge = ['全統共通テスト', '全統記述'].map((t, i) => `<tr class="jd">${i === 0 ? `<th class="rk0" rowspan="2"><span class="vt">模試判定</span></th>` : ''}<th class="sjn" colspan="3">${t}</th>${cols.map(c => `<td class="${tent(c)}">${c.x && (c.x[1] === '共テ利用') === (i === 0) ? esc(c.x[14] || '') : ''}</td>`).join('')}</tr>`).join('');
+  const prof = st.data.profile, kt = (prof.共テ科目 || '').split('、'), jk = (prof.受講科目 || '').split('、');
+  const stbl = groups => { const all = groups.flatMap(g => g[1]); return `<table class="ap-subj"><tr><th class="lb">教科</th>${groups.map(([g, l]) => `<th colspan="${l.length}">${g}</th>`).join('')}</tr><tr class="nm"><th class="lb"><span class="vt">科目</span></th>${all.map(s => `<td><span class="vt">${s[0]}</span></td>`).join('')}</tr><tr><th class="lb">共テ</th>${all.map(s => s[3] ? '<td class="bk"></td>' : `<td>${s[1].some(v => kt.includes(v)) ? '○' : ''}</td>`).join('')}</tr><tr><th class="lb">2次</th>${all.map(s => `<td>${s[2].some(v => jk.includes(v)) ? '○' : ''}</td>`).join('')}</tr></table>`; };
+  const moshi = (t, blk) => `<tr><th colspan="3">${t}</th><th colspan="2">総合1</th><th colspan="2">総合2</th><th>得点率</th></tr><tr><td colspan="3"></td><td colspan="2"></td><td colspan="2"></td><td${blk ? ' class="bk"' : ''}></td></tr><tr><th>科目</th><td>英語</td>${'<td></td>'.repeat(6)}</tr><tr><th>偏差値</th>${'<td></td>'.repeat(7)}</tr>`;
+  const left = `<div class="ap-left"><div class="ap-sec"><div class="ap-h c">学習科目に○をつけてください<br>※共通テスト科目、2次・一般試験科目の<br>両方を記入して下さい。</div>${stbl(A_SUBJ1)}${stbl(A_SUBJ2)}</div>
+  <div class="ap-sec"><div class="ap-c">《英語外部資格スコア》</div><table class="ap-blank"><tr><th>英語外部資格名</th><th>取得年月日</th><th>合否</th><th>総合</th><th>R</th><th>L</th><th>W</th><th>S</th></tr>${`<tr>${'<td></td>'.repeat(8)}</tr>`.repeat(3)}</table>
+  <div class="ap-c">《模試成績》</div><table class="ap-blank ap-ms">${moshi('全統共通テスト模試')}${moshi('全統記述模試', 1)}</table></div>
+  <div class="ap-sec ap-chk"><div class="ap-c c">《提出前に必ずご確認下さい》</div><div class="ap-box"><p>“${Y}年度大学募集要項”にて、保護者様・生徒様の目で必ず直接ご確認の上、受験校をお選びください。確認し次第、下記の□に“チェックを入れ”、期日までにご提出ください。</p>${A_CHECK.map(t => `<div class="ck">□ ${t}</div>`).join('')}<p>上記項目を含め、全大学募集要項で全出願において確認いたしました。</p><div class="sg">生徒様署名</div><div class="sg">保護者様署名</div></div></div></div>`;
+  const top = `<div class="ap-top"><div class="ap-tl"><div class="ap-yr"><b>${Y - 1}年度</b></div><div>（A票）</div><div class="ap-title">受験予定カレンダー①</div></div>
+  <div class="ap-note">《記入上の注意》<br>★この受験予定カレンダーは下書き用です。<br>　受験大学・受験を検討している大学も全て記入してください。<br>★受験科目・受験日程、取得可能資格等に関しては、<br>　必ず受験大学のHP等でご自身で調べてご記入ください。</div>
+  <div class="ap-tr"><div class="ap-due">提出締切日：　12月　15日</div><div class="ap-info"><span>アドバイザー名</span><span>校舎名</span><span>出身・在籍高校名</span><span>マナビス生番号</span><span>電話番号（本人）<br>（保護者）</span><span>氏名</span></div></div></div>`;
+  const N = cols.length;
+  return `<section class="card apaper">${top}<div class="ap-body">${left}
+  <div class="ap-grid"><table class="ap-t" style="--n:${N}"><colgroup><col style="width:20px"><col style="width:30px"><col style="width:24px"><col style="width:26px">${'<col>'.repeat(N)}</colgroup>
+  <tr class="hd"><th class="rl blk" colspan="4"><span class="vt">試験日</span></th>${head}</tr>
+  ${row('<span class="vt">大学名</span>', c => vt(c.x[3]), 'tall', 'blk')}${row('<span class="vt">学部</span>', c => vt(c.x[4]), 'tall', 'blk')}${row('<span class="vt">学科</span>', c => vt(c.x[5]), 'tall', 'blk')}${row('<span class="vt">方式</span>', c => vt(c.x[6]), 'mid', 'blk')}
   ${row('地方試験地', c => esc(c.x[7] || ''), 'small')}${row('出願締切日', c => dd(c.x[8]), 'small')}${row('合格発表日', c => dd(c.x[10]), 'small')}${row('入学手続締切日', c => dd(c.x[11]), 'small')}
-  ${rankRows}</table></div></div></section>`;
+  ${rankRows}${subjRows}${judge}</table></div></div></section>`;
 }
 
 /* ---------- カレンダー（月・週・行・A票） ---------- */

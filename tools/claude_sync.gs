@@ -1,8 +1,8 @@
 /**
  * Claude連携（正本シートの Apps Script に「Claude連携」という名前で追加する）
- * 1) A票（紙様式）: 受験校リストから、紙のA票と同じ並び（共テ利用10列＋1/25〜2/28の日付固定列＋3月以降）で自動作成
- *    - 同じ日に2つ以上ある場合は、紙のルールどおり近くの空き日程の列に入れ、「実施日」の行に本当の日付を表示
- *    - 難易度はランク（MI・M・0〜7）の行に ○（共テ利用）/●（個別）と（志望順位）を表示
+ * 1) A票（紙様式）: 受験校リストから、紙のA票と同じ並び（共テ利用10列＋1/24〜2/28（2/25は3枠）＋3月以降2列）で自動作成
+ *    - 同じ日に2つ以上ある場合は、紙の記入例どおり近くの空き列に入れ、その列の日付見出しを本当の日付（黒地）に書き換える
+ *    - 難易度はランク（MI・M・0〜13・BF）の行に ○（共テ利用）/●（個別）、1行下に（志望順位）。下段に入試科目（配点）12行・模試判定2行
  * 2) Claudeが Drive「受験管理/Claude連携」に置いたデータ（要項データ・アドバイス・Claude提案）をシートへ取り込む
  * 3) 比較表: 要項データを「列＝大学・学部・学科・方式、行＝項目」に並べ替え、リンクは列ごとに1回だけ表示
  * 初回だけ installSyncTrigger を実行（以後15分ごとに自動）。すぐ反映したいときは syncNow を実行。
@@ -26,26 +26,37 @@ function syncNow() {
 }
 
 /* ---------------- A票（紙様式） ---------------- */
-const RANKS = [['MI', 72.5], ['M', 70], ['0', 67.5], ['1', 65], ['2', 62.5], ['3', 60], ['4', 57.5], ['5', 55], ['6', 52.5], ['7', 50], ['8以下', -1e9]];
-function rankIndex(v) { if (v === '' || v == null || isNaN(v) || v === 0) return -1; for (let i = 0; i < RANKS.length; i++) if (v >= RANKS[i][1]) return i; return RANKS.length - 1; }
+// 塾の紙のA票と同じ並び：共テ利用10列＋1/24〜2/28（2/25は3枠）＋3月以降2列、ランクは MI・M・0〜13・BF
+const RANKS = [['MI', 72.5], ['M', 70], ['0', 67.5], ['1', 65], ['2', 62.5], ['3', 60], ['4', 57.5], ['5', 55], ['6', 52.5], ['7', 50], ['8', 47.5], ['9', 45], ['10', 42.5], ['11', 40], ['12', 37.5], ['13', 35], ['BF', -1e9]];
+const SCALE = [[1, '', ''], [2, '90.0', '70'], [2, '80.0', '65'], [2, '70.0', '60'], [2, '60.0', '55'], [2, '50.0', '50'], [2, '40.0', '45'], [2, '30.0', '40'], [2, '(共通テスト得点率)', '(偏差値)']];
+function rankScore(r) {
+  const y = Number(r[24]); if (r[24] !== '' && !isNaN(y) && y) return y;
+  if (r[12] !== '' && !isNaN(r[12]) && Number(r[12])) return Number(r[12]);
+  if (r[13] !== '' && !isNaN(r[13]) && Number(r[13])) return (Number(r[13]) + 50) / 2; // 得点率90%＝偏差値70相当
+  return -1;
+}
+function rankIndex(v) { if (v < 0) return -1; for (let i = 0; i < RANKS.length; i++) if (v >= RANKS[i][1]) return i; return RANKS.length - 1; }
 
-/** 純粋関数：受験校リストの行 → 列への配置（テスト可能） */
+/** 純粋関数：受験校リストの行 → 列への配置 */
 function placeExams(rows, year) {
-  const start = new Date(year, 0, 25), days = 35; // 1/25〜2/28
-  const dayIdx = d => Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - start) / 864e5);
+  const slots = [];
+  for (let d = new Date(year, 0, 24); d.getMonth() < 2; d.setDate(d.getDate() + 1)) {
+    const n = d.getMonth() === 1 && d.getDate() === 25 ? 3 : 1;
+    for (let k = 0; k < n; k++) slots.push({ d: new Date(d), g: n > 1 ? k : -1, r: null, mv: null });
+  }
+  const same = (a, b) => a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   const live = rows.filter(r => r[3] && r[20] !== '辞退');
   const kyotsu = live.filter(r => r[1] === '共テ利用').sort((a, b) => (dateNum(a[8]) - dateNum(b[8])) || (num(a[15]) - num(b[15])));
   const other = live.filter(r => r[1] !== '共テ利用').sort((a, b) => (dateNum(a[2]) - dateNum(b[2])) || (num(a[15]) - num(b[15])));
-  const slots = new Array(days).fill(null), extra = [];
+  const extra = [];
   for (const r of other) {
-    const d = r[2] instanceof Date ? r[2] : null, i = d ? dayIdx(d) : -1;
-    if (i < 0 || i >= days) { extra.push({ r, shifted: false }); continue; }
-    let j = -1;
-    for (let k = i; k < days; k++) if (!slots[k]) { j = k; break; }
-    if (j < 0) for (let k = i - 1; k >= 0; k--) if (!slots[k]) { j = k; break; }
-    if (j < 0) extra.push({ r, shifted: true }); else slots[j] = { r, shifted: j !== i };
+    const d = r[2] instanceof Date ? r[2] : null; if (!d) { extra.push({ r, d: null }); continue; }
+    const own = slots.findIndex(s => same(s.d, d)); if (own < 0) { extra.push({ r, d }); continue; }
+    let j = slots.findIndex((s, k) => k >= own && same(s.d, d) && !s.r);
+    if (j < 0) for (let q = 1; q < slots.length && j < 0; q++) for (const k of [own + q, own - q]) if (slots[k] && !slots[k].r && slots[k].g < 0) { j = k; break; }
+    if (j < 0) extra.push({ r, d }); else { slots[j].r = r; slots[j].mv = same(slots[j].d, d) ? null : d; }
   }
-  return { kyotsu, slots, extra, start, days };
+  return { kyotsu, slots, extra };
 }
 function num(v) { return v === '' || v == null || isNaN(v) ? 999 : Number(v); }
 function dateNum(v) { return v instanceof Date ? v.getTime() : 9e15; }
@@ -55,15 +66,17 @@ function buildPaperA() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const src = ss.getSheetByName('受験校リスト');
   const rows = src.getRange(6, 1, 200, 26).getValues();
-  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(rows)));
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v3' + JSON.stringify(rows)));
   const props = PropertiesService.getDocumentProperties();
   let sh = ss.getSheetByName(PAPER_SHEET);
   if (sh && props.getProperty('paperHash') === hash) return; // 変更なし
-  const year = 2027;
+  const year = 2027, wd = '日月火水木金土';
   const p = placeExams(rows, year);
-  const K = Math.max(10, p.kyotsu.length), E = Math.max(4, p.extra.length);
-  const C0 = 4, D0 = C0 + K, X0 = D0 + p.days, NC = X0 + E - 1; // 列番号（1始まり）
-  const R0 = 14, NR = R0 + RANKS.length - 1; // ランク開始行・最終行
+  const K = Math.max(10, p.kyotsu.length), S = p.slots.length, E = Math.max(2, p.extra.length);
+  const C0 = 5, D0 = C0 + K, X0 = D0 + S, NC = X0 + E - 1;
+  const HR = 5;                       // 試験日（見出し）行
+  const RU = HR + 1, RL = RU + 7;     // 大学名〜入学手続締切日（8行）
+  const R0 = RL + 1, RS = R0 + RANKS.length, RJ = RS + 12, NR = RJ + 1;
   if (!sh) sh = ss.insertSheet(PAPER_SHEET, 2);
   if (sh.getMaxColumns() < NC) sh.insertColumnsAfter(sh.getMaxColumns(), NC - sh.getMaxColumns());
   if (sh.getMaxRows() < NR) sh.insertRowsAfter(sh.getMaxRows(), NR - sh.getMaxRows());
@@ -71,52 +84,57 @@ function buildPaperA() {
 
   const v = []; for (let r = 0; r < NR; r++) v.push(new Array(NC).fill(''));
   const set = (r, c, x) => { v[r - 1][c - 1] = x; };
-  set(1, 1, '2027年度（A票）受験予定カレンダー ── 紙様式（自動作成）');
-  set(2, 1, '※この表は「受験校リスト」から自動で作られます（直接入力しない）。最終更新 ' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm') + '　※入試日程・科目は各大学の2027年度募集要項で確認');
-  set(1, D0 + 20, '提出締切日：12月15日（火）');
-  const labels = { 3: '試験日', 4: '実施日（ずらした場合）', 5: '大学名', 6: '学部', 7: '学科', 8: '方式', 9: '地方試験地', 10: '出願締切日', 11: '合格発表日', 12: '入学手続締切日' };
-  Object.keys(labels).forEach(r => set(+r, 1, labels[r]));
-  set(13, 1, '得点率'); set(13, 2, '偏差値'); set(13, 3, 'ランク'); set(13, C0, '難易度（ランク）　○＝共テ利用　●＝個別　（ ）＝志望順位');
-  RANKS.forEach((rk, i) => { const r = R0 + i; set(r, 3, rk[0]); if (rk[1] > 0) { set(r, 2, rk[1].toFixed(1)); set(r, 1, (rk[1] * 2 - 50).toFixed(0) + '%'); } });
-  set(3, C0, '共通テスト利用入試（私立大学）');
-  const wd = '日月火水木金土';
-  for (let i = 0; i < p.days; i++) { const d = new Date(p.start.getTime() + i * 864e5); set(3, D0 + i, (d.getDate() === 1 || i === 0 ? (d.getMonth() + 1) + '/' : '') + d.getDate() + '\n' + wd[d.getDay()]); }
-  set(3, X0, '3月以降・その他');
-  const fill = (c, r, shifted) => {
-    set(5, c, r[3]); set(6, c, r[4]); set(7, c, r[5]); set(8, c, r[6]); set(9, c, r[7]);
-    set(10, c, md(r[8]) + (r[9] ? '\n' + String(r[9]).replace('消印有効', '消印').replace('Web完了', 'Web') : ''));
-    set(11, c, md(r[10])); set(12, c, md(r[11]));
-    if (shifted || c >= X0) set(4, c, md(r[2]));
-    const ri = rankIndex(Number(r[24]));
-    if (ri >= 0) set(R0 + ri, c, (r[1] === '共テ利用' ? '○' : '●') + (r[15] !== '' && r[15] != null ? '(' + r[15] + ')' : ''));
+  set(1, 1, (year - 1) + '年度　（A票）　受験予定カレンダー①');
+  set(2, 1, '最終更新 ' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm'));
+  set(1, NC - 6, '提出締切日：　12月　15日');
+  set(2, D0, '《記入上の注意》★この受験予定カレンダーは下書き用です。受験大学・受験を検討している大学も全て記入してください。');
+  set(3, D0, '★受験科目・受験日程、取得可能資格等に関しては、必ず受験大学のHP等でご自身で調べてご記入ください。');
+  ['試験日', '大学名', '学部', '学科', '方式', '地方試験地', '出願締切日', '合格発表日', '入学手続締切日'].forEach((t, i) => set(HR + i, 1, t));
+  set(R0, 1, '↓難易度（ランク）・得点率↑');
+  let sr = R0; SCALE.forEach(s => { set(sr, 2, s[1]); set(sr, 3, s[2]); sr += s[0]; });
+  RANKS.forEach((rk, i) => set(R0 + i, 4, rk[0]));
+  set(RS, 1, '入試科目（配点）'); set(RJ, 1, '模試判定'); set(RJ, 2, '全統共通テスト'); set(RJ + 1, 2, '全統記述');
+  set(HR, C0, '共通テスト利用入試（私立大学）');
+  p.slots.forEach((s, i) => { if (s.g > 0) return; const d = s.mv || s.d; set(HR, D0 + i, ((d.getDate() === 1 || s.mv) ? (d.getMonth() + 1) + '/' : '') + d.getDate() + '\n' + wd[d.getDay()]); });
+  for (let i = 0; i < E; i++) { const d = p.extra[i] && p.extra[i].d; set(HR, X0 + i, d ? (d.getMonth() + 1) + '/' + d.getDate() + '\n' + wd[d.getDay()] : '3/'); }
+  const fill = (c, r) => {
+    set(RU, c, r[3]); set(RU + 1, c, r[4]); set(RU + 2, c, r[5]); set(RU + 3, c, r[6]); set(RU + 4, c, r[7]);
+    set(RU + 5, c, md(r[8])); set(RU + 6, c, md(r[10])); set(RU + 7, c, md(r[11]));
+    const ri = rankIndex(rankScore(r));
+    if (ri >= 0) {
+      set(R0 + ri, c, r[1] === '共テ利用' ? '○' : '●');
+      if (r[15] !== '' && r[15] != null) { if (ri < RANKS.length - 1) set(R0 + ri + 1, c, '(' + r[15] + ')'); else set(R0 + ri, c, v[R0 + ri - 1][c - 1] + '(' + r[15] + ')'); }
+    }
+    set(r[1] === '共テ利用' ? RJ : RJ + 1, c, r[14] || '');
   };
-  p.kyotsu.forEach((r, i) => fill(C0 + i, r, false));
-  p.slots.forEach((s, i) => { if (s) fill(D0 + i, s.r, s.shifted); });
-  p.extra.forEach((s, i) => fill(X0 + i, s.r, s.shifted));
+  p.kyotsu.forEach((r, i) => fill(C0 + i, r));
+  p.slots.forEach((s, i) => { if (s.r) fill(D0 + i, s.r); });
+  p.extra.forEach((s, i) => fill(X0 + i, s.r));
   sh.getRange(1, 1, NR, NC).setValues(v);
 
   // 体裁
-  const all = sh.getRange(3, 1, NR - 2, NC);
-  all.setBorder(true, true, true, true, true, true, '#000000', SpreadsheetApp.BorderStyle.SOLID).setFontSize(9).setHorizontalAlignment('center').setVerticalAlignment('middle').setWrap(true);
-  sh.getRange(1, 1).setFontSize(14).setFontWeight('bold');
-  sh.getRange(2, 1).setFontSize(9).setFontColor('#C00000');
-  sh.getRange(1, D0 + 20).setFontWeight('bold');
-  for (let r = 3; r <= 12; r++) sh.getRange(r, 1, 1, 3).merge();
-  sh.getRange(3, 1, 10, 3).setBackground('#000000').setFontColor('#FFFFFF').setFontWeight('bold');
-  sh.getRange(9, 1, 4, 3).setBackground('#F2F2F2').setFontColor('#000000');
-  sh.getRange(13, 1, 1, NC).setBackground('#000000').setFontColor('#FFFFFF').setFontWeight('bold');
-  sh.getRange(13, C0, 1, NC - C0 + 1).merge().setHorizontalAlignment('left');
-  sh.getRange(R0, 1, RANKS.length, 3).setBackground('#F2F2F2').setFontColor('#000000');
-  sh.getRange(3, C0, 1, K).merge().setFontWeight('bold').setBackground('#DDEBF7');
-  sh.getRange(3, X0, 1, E).merge().setBackground('#F2F2F2');
-  sh.getRange(5, C0, 4, NC - C0 + 1).setVerticalText(true).setVerticalAlignment('top');
-  sh.getRange(R0, C0, RANKS.length, NC - C0 + 1).setFontSize(10).setFontWeight('bold');
-  sh.getRange(4, C0, 1, NC - C0 + 1).setFontColor('#C00000');
-  for (let i = 0; i < p.days; i++) { const d = new Date(p.start.getTime() + i * 864e5), c = sh.getRange(3, D0 + i); if (d.getDay() === 0) c.setFontColor('#C00000'); if (d.getDay() === 6) c.setFontColor('#0070C0'); }
-  sh.setColumnWidths(1, 2, 38); sh.setColumnWidth(3, 40); sh.setColumnWidths(C0, NC - C0 + 1, 24);
-  sh.setRowHeight(3, 32); sh.setRowHeights(5, 1, 110); sh.setRowHeights(6, 1, 80); sh.setRowHeights(7, 1, 90); sh.setRowHeights(8, 1, 80); sh.setRowHeights(10, 1, 30);
-  sh.setFrozenRows(3); sh.setFrozenColumns(3);
-  sh.getRange(1, D0, NR, 1).setBorder(null, true, null, null, null, null, '#000000', SpreadsheetApp.BorderStyle.SOLID_THICK);
+  const black = '#000000', white = '#FFFFFF';
+  sh.getRange(HR, 1, NR - HR + 1, NC).setBorder(true, true, true, true, true, true, black, SpreadsheetApp.BorderStyle.SOLID).setFontSize(9).setHorizontalAlignment('center').setVerticalAlignment('middle').setWrap(true);
+  sh.getRange(1, 1).setFontSize(14).setFontWeight('bold'); sh.getRange(2, 1).setFontSize(8).setFontColor('#808080');
+  sh.getRange(2, D0, 2, 1).setFontSize(8); sh.getRange(1, NC - 6).setFontWeight('bold');
+  for (let r = HR; r <= RL; r++) sh.getRange(r, 1, 1, 4).merge();
+  sh.getRange(HR, 1, 5, 4).setBackground(black).setFontColor(white).setFontWeight('bold');
+  sh.getRange(R0, 1, RANKS.length, 1).merge().setVerticalText(true);
+  sr = R0; SCALE.forEach(s => { if (s[0] > 1) { sh.getRange(sr, 2, s[0], 1).merge(); sh.getRange(sr, 3, s[0], 1).merge(); } sr += s[0]; });
+  sh.getRange(R0 + RANKS.length - 2, 2, 2, 2).setVerticalText(true).setFontSize(7);
+  sh.getRange(RS, 1, 12, 1).merge().setVerticalText(true);
+  for (let r = RS; r < RJ; r++) sh.getRange(r, 2, 1, 3).merge();
+  sh.getRange(RJ, 1, 2, 1).merge().setVerticalText(true); sh.getRange(RJ, 2, 1, 3).merge(); sh.getRange(RJ + 1, 2, 1, 3).merge();
+  sh.getRange(HR, C0, 1, K).merge().setFontWeight('bold');
+  const g = p.slots.findIndex(s => s.g === 0); if (g >= 0) sh.getRange(HR, D0 + g, 1, 3).merge();
+  sh.getRange(RU, C0, 4, NC - C0 + 1).setVerticalText(true).setVerticalAlignment('top');
+  sh.getRange(R0, C0, RANKS.length, NC - C0 + 1).setFontSize(10);
+  p.slots.forEach((s, i) => { const d = s.mv || s.d, c = sh.getRange(HR, D0 + i); if (s.mv) c.setBackground(black).setFontColor(white); else if (d.getDay() === 0) c.setFontColor('#C00000'); else if (d.getDay() === 6) c.setFontColor('#0070C0'); });
+  sh.setColumnWidth(1, 22); sh.setColumnWidths(2, 2, 34); sh.setColumnWidth(4, 26); sh.setColumnWidths(C0, NC - C0 + 1, 22);
+  sh.setRowHeight(HR, 34); sh.setRowHeights(RU, 3, 100); sh.setRowHeight(RU + 3, 80); sh.setRowHeights(R0, NR - R0 + 1, 18);
+  sh.setFrozenRows(HR); sh.setFrozenColumns(4);
+  sh.getRange(HR, 4, NR - HR + 1, 1).setBorder(null, null, null, true, null, null, black, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  [R0, RS, RJ].forEach(r => sh.getRange(r, 1, 1, NC).setBorder(true, null, null, null, null, null, black, SpreadsheetApp.BorderStyle.SOLID_MEDIUM));
   props.setProperty('paperHash', hash);
 }
 
