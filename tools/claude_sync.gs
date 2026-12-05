@@ -15,13 +15,14 @@ function installSyncTrigger() {
   ScriptApp.newTrigger('syncNow').timeBased().everyMinutes(15).create();
   PropertiesService.getDocumentProperties().deleteProperty('paperHash');
   PropertiesService.getDocumentProperties().deleteProperty('cmpHash');
+  PropertiesService.getDocumentProperties().deleteProperty('calHash');
   syncNow();
 }
 
 function syncNow() {
   const lock = LockService.getDocumentLock();
   if (!lock.tryLock(30000)) return;
-  try { importClaudeData(); buildPaperA(); buildCompareSheet(); } finally { lock.releaseLock(); }
+  try { importClaudeData(); buildPaperA(); buildCompareSheet(); syncCalendarAuto(); } finally { lock.releaseLock(); }
 }
 
 /* ---------------- A票（紙様式） ---------------- */
@@ -194,4 +195,41 @@ function buildCompareSheet() {
   sh.setFrozenRows(H.length); sh.setFrozenColumns(1);
   cols.forEach((c, i) => { if (c.year && String(c.year).indexOf('2027') < 0) sh.getRange(5, i + 2).setBackground('#FCDEDB'); if ([...c.states].some(s => s.indexOf('要照合') === 0)) sh.getRange(8, i + 2).setBackground('#FDEEE3'); });
   props.setProperty('cmpHash', hash);
+}
+
+
+/* ---------------- Googleカレンダー自動反映（受験校リスト → 共有カレンダー「受験予定（亜朗）」） ----------------
+ * 15分ごとの syncNow から呼ばれ、受験校リストの日付・状態が変わったときだけ作り直す。
+ * 状態「検討中」（空欄含む）は「（仮）」付き、「辞退」は削除。W列に予定IDを保存（手動メニュー版と共通）。 */
+const CAL_NAME_AUTO = '受験予定（亜朗）';
+function syncCalendarAuto() {
+  const sh = SpreadsheetApp.getActive().getSheetByName('受験校リスト'); if (!sh) return;
+  const last = sh.getLastRow(); if (last < 6) return;
+  const v = sh.getRange(6, 1, last - 5, 26).getValues();
+  const sig = JSON.stringify(v.map(r => [r[1], r[2], r[3], r[4], r[5], r[6], r[8], r[9], r[10], r[11], r[20]].map(x => x instanceof Date ? x.getTime() : x)));
+  const props = PropertiesService.getDocumentProperties(), hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, sig, Utilities.Charset.UTF_8));
+  if (props.getProperty('calHash') === hash) return;
+  const found = CalendarApp.getCalendarsByName(CAL_NAME_AUTO);
+  const cal = found.length ? found[0] : CalendarApp.createCalendar(CAL_NAME_AUTO, { color: CalendarApp.Color.ORANGE });
+  const kinds = [[2, '試験'], [8, '出願締切'], [10, '合格発表'], [11, '手続締切']];
+  v.forEach((r, i) => {
+    const row = 6 + i;
+    String(r[22] || '').split(',').filter(String).forEach(id => { try { const e = cal.getEventById(id); if (e) e.deleteEvent(); } catch (err) {} });
+    if (!r[3] || r[20] === '辞退') { if (r[22]) sh.getRange(row, 23).setValue(''); return; }
+    const tent = !r[20] || r[20] === '検討中';
+    const label = (tent ? '（仮）' : '') + [r[3], r[4], r[5], r[6]].filter(String).join(' ');
+    const desc = `状態：${r[20] || '検討中'}／区分：${r[1]}／締切種別：${r[9]}\n※必ず${new Date().getFullYear() + (new Date().getMonth() >= 3 ? 1 : 0)}年度の募集要項で確認すること\n受験ナビ https://takashino-t.github.io/juken-navi/`;
+    const ids = [];
+    kinds.forEach(([c, k]) => {
+      const d = r[c];
+      if (d instanceof Date) {
+        const ev = cal.createAllDayEvent(`【${k}】${label}`, d, { description: desc });
+        if (!tent && k === '出願締切') { ev.addPopupReminder(60 * 24 * 7); ev.addPopupReminder(60 * 24 * 2); }
+        if (!tent && k === '手続締切') ev.addPopupReminder(60 * 24 * 3);
+        ids.push(ev.getId());
+      }
+    });
+    sh.getRange(row, 23).setValue(ids.join(','));
+  });
+  props.setProperty('calHash', hash);
 }

@@ -18,7 +18,8 @@ const SHEETS = {
   '要項データ': ['大学', '学部', '学科', '方式', '項目', '値', '注釈（原文）', '出典URL', '資料名', 'ページ', '要項PDF', '年度', '確認日', '確認者', '照合状態'],
   '比較表': null,
   '保存状況': ['最終バックアップ', 'バックアップURL', 'バックアップフォルダURL', '保持日数'],
-  'Claude依頼': ['依頼ID', '依頼日時', '大学', '学部・方式', 'メモ', '状態', 'Claudeの回答', '完了日', '端末']
+  'Claude依頼': ['依頼ID', '依頼日時', '大学', '学部・方式', 'メモ', '状態', 'Claudeの回答', '完了日', '端末'],
+  '手続き進捗': ['キー（大学｜学部｜学科｜方式）', '大学', '学部', '方式', '項目', '期限', '完了日', 'メモ', '端末']
 };
 const K = '要項データ!';
 const KEY = `${K}A2:A&"｜"&${K}B2:B&"｜"&${K}C2:C&"｜"&${K}D2:D`;
@@ -102,7 +103,7 @@ async function ensureSheets() {
   if (yid != null) await api(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests: [{ addConditionalFormatRule: { index: 0, rule: { ranges: [{ sheetId: yid, startRowIndex: 1, startColumnIndex: 0, endColumnIndex: 15 }], booleanRule: { condition: { type: 'CUSTOM_FORMULA', values: [{ userEnteredValue: `=AND($L2<>"",NOT(REGEXMATCH(TO_TEXT($L2),"${CFG.TARGET_YEAR}")))` }] }, format: { backgroundColor: { red: 0.99, green: 0.87, blue: 0.86 } } } } } }] }) });
 }
 async function readAll() {
-  const ranges = ['受験校リスト!A6:Z205', 'プロフィール!A2:C50', '勉強記録!A2:H', 'アドバイス!A2:L', 'Claude提案!A2:I', '要項データ!A2:O', '保存状況!A2:D2', 'Claude依頼!A2:I'];
+  const ranges = ['受験校リスト!A6:Z205', 'プロフィール!A2:C50', '勉強記録!A2:H', 'アドバイス!A2:L', 'Claude提案!A2:I', '要項データ!A2:O', '保存状況!A2:D2', 'Claude依頼!A2:I', '手続き進捗!A2:I'];
   const q = ranges.map(r => 'ranges=' + encodeURIComponent(r)).join('&');
   const r = await api(`/values:batchGet?${q}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`);
   const v = i => r.valueRanges[i].values || [];
@@ -115,6 +116,7 @@ async function readAll() {
   d.yoko = v(5).map(x => ({ univ: x[0], fac: x[1], dep: x[2], way: x[3], item: x[4], val: x[5], note: x[6], url: x[7], doc: x[8], page: x[9], pdf: x[10], year: x[11], checked: x[12], who: x[13], state: x[14] }));
   d.backup = v(6)[0] || [];
   d.requests = v(7).map((x, i) => ({ row: i + 2, id: x[0], at: x[1], univ: x[2], fac: x[3], memo: x[4], state: x[5] || '未対応', answer: x[6], done: x[7] }));
+  d.procs = v(8).map(x => ({ key: x[0], item: x[4], due: x[5], done: x[6] })).filter(o => o.key);
   save(LS.cache, d);
   st.meta.lastRead = nowStr(); save(LS.meta, st.meta);
 }
@@ -131,6 +133,8 @@ function applyLocal(op) { // 送信前でも画面に即反映
   if (op.type === 'request') (d.requests ||= []).push({ ...op.req, at: op.at, state: '送信待ち' });
   if (op.type === 'profile') d.profile = { ...op.profile };
   if (op.type === 'proposal') { const p = d.proposals.find(p => p.row === op.row); if (p) p.state = op.state; }
+  if (op.type === 'proc') { d.procs ||= []; const o = d.procs.find(o => o.key === op.p.key && o.item === op.p.item); if (o) o.done = op.p.done; else d.procs.push({ ...op.p }); }
+  if (op.type === 'status') { const o = d.schools.find(o => o.row === op.row); if (o) o.x[20] = op.state; }
   save(LS.cache, d);
 }
 let flushing = false;
@@ -158,6 +162,13 @@ async function send(op) {
     const rows = Object.entries(op.profile).map(([k, v]) => [k, v, op.at]);
     while (rows.length < 49) rows.push(['', '', '']); // 古い行を確実に上書き
     return put('プロフィール!A2:C50', rows);
+  }
+  if (op.type === 'status') return put(`受験校リスト!U${op.row}`, [[op.state]]);
+  if (op.type === 'proc') {
+    const q = op.p, r = await api('/values/' + encodeURIComponent('手続き進捗!A2:E'));
+    const i = (r.values || []).findIndex(x => x[0] === q.key && x[4] === q.item);
+    const row = [q.key, q.univ, q.fac, q.way, q.item, q.due || '', q.done || '', '', op.dev];
+    return i >= 0 ? put(`手続き進捗!A${i + 2}:I${i + 2}`, [row]) : app('手続き進捗!A1', [row]);
   }
   if (op.type === 'proposal') {
     await put(`Claude提案!H${op.row}:I${op.row}`, [[op.state, op.at.slice(0, 10)]]);
@@ -251,8 +262,8 @@ function events() {
   const ev = [];
   for (const { x } of st.data.schools) {
     if (x[20] === '辞退') continue;
-    const name = `${x[3]} ${x[4] || ''}${x[6] ? '（' + x[6] + '）' : ''}`;
-    [[2, '試験', ''], [8, '出願締切', x[9] || ''], [10, '合格発表', ''], [11, '手続締切', '']].forEach(([c, k, sub]) => { const d = serialToDate(x[c]); if (d) ev.push({ d, k, name, sub }); });
+    const name = `${x[3]} ${x[4] || ''}${x[6] ? '（' + x[6] + '）' : ''}`, tent = isTent(x);
+    [[2, '試験', ''], [8, '出願締切', x[9] || ''], [10, '合格発表', ''], [11, '手続締切', '']].forEach(([c, k, sub]) => { const d = serialToDate(x[c]); if (d) ev.push({ d, k, name, sub, tent, x }); });
   }
   return ev.sort((a, b) => a.d - b.d);
 }
@@ -326,20 +337,106 @@ function renderHome() {
     <p class="src muted">出典：<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a>（${esc(a.ch)}${a.views ? '・再生' + esc(a.views) : ''}）</p></section>` : ''}
   <section class="card">${syncBadge()}</section>`;
 }
+/* ---------- 受験校・手続き ---------- */
+function isTent(x) { return !x[20] || x[20] === '検討中'; }
+function skey(x) { return [x[3], x[4], x[5], x[6]].map(v => v || '').join('｜'); }
+function today0() { return new Date(ymd(new Date()) + 'T00:00:00'); }
+function daysTo(d) { return d ? Math.round((d - today0()) / 864e5) : null; }
+function limTag(d, pre = '') { const n = daysTo(d); if (n == null) return ''; if (n < 0) return `<span class="lim past">${pre}${md(d)} 済</span>`; return `<span class="lim ${n <= 7 ? 'u' : n <= 14 ? 's' : ''}">${pre}${n === 0 ? '今日' : 'あと' + n + '日'}</span>`; }
+function procList(x) {
+  const D = c => serialToDate(x[c]), apply = D(8), exam = D(2), ann = D(10), proc = D(11), kind = x[9] ? `（${x[9]}）` : '';
+  const before = (d, n) => { if (!d) return null; const t = new Date(d); t.setDate(t.getDate() - n); return t; };
+  const kyotsu = x[1] === '共テ利用';
+  return [['募集要項を入手', apply], ['出願登録', apply], ['検定料の支払い', apply], [`出願書類の提出${kind}`, apply],
+    ...(kyotsu ? [] : [['受験票を印刷・確認', before(exam, 3)]]), ['合格発表を確認', ann], ['入学手続（合格した場合）', proc]].map(([item, due]) => ({ item, due }));
+}
+function procState(x) {
+  const key = skey(x), list = procList(x), done = st.data.procs || [];
+  list.forEach(p => { const o = done.find(o => o.key === key && o.item === p.item); p.done = o && o.done ? o.done : ''; });
+  const n = list.filter(p => p.done).length, next = list.find(p => !p.done);
+  return { key, list, n, next };
+}
+function toggleProc(i) {
+  const o = st.data.schools.find(o => skey(o.x) === st.procOf); if (!o) return;
+  const s = procState(o.x), p = s.list[i], x = o.x;
+  enqueue({ type: 'proc', p: { key: s.key, univ: x[3], fac: x[4] || '', way: x[6] || '', item: p.item, due: p.due ? ymd(p.due) : '', done: p.done ? '' : ymd(new Date()) }, target: '手続き進捗', summary: `${x[3]} ${p.item} ${p.done ? '未完了に戻す' : '完了'}` });
+}
+function setDecided(row) { enqueue({ type: 'status', row, state: '確定', target: '受験校リスト', summary: `${row}行目を確定` }); toast('決定にしました'); }
+function schoolName(x) { return `${x[3]} ${x[4] || ''}${x[5] ? ' ' + x[5] : ''}`; }
+
+/* ---------- カレンダー（月・週・行・A票） ---------- */
+let calView = localStorage.getItem('jn_calview') || 'row', calM = null, calW = null;
 function renderCal() {
   header('カレンダー', examCount());
-  const ev = events(), today = new Date(ymd(new Date()) + 'T00:00:00');
-  const byMonth = {};
-  ev.forEach(e => { const k = `${e.d.getFullYear()}年${e.d.getMonth() + 1}月`; (byMonth[k] ||= []).push(e); });
-  $('#view').innerHTML = (Object.keys(byMonth).length ? Object.entries(byMonth).map(([m, list]) => `<section class="card"><h2>${m}</h2>${list.map(e => `<div class="row" style="${e.d < today ? 'opacity:.45' : ''}"><div><span class="badge ${e.k.includes('締切') ? 'warn' : e.k === '試験' ? '' : 'gray'}">${e.k}</span> ${esc(e.name)} <span class="muted">${esc(e.sub)}</span></div><b style="white-space:nowrap">${md(e.d)}</b></div>`).join('')}</section>`).join('')
-    : '<section class="card"><p class="muted">まだ日程がありません。受験校リスト（シート）に入力すると表示されます。</p></section>') +
-    `<section class="card"><p class="muted" style="margin:0">塾提出用のA票はシートの「A票カレンダー」で自動作成されます。<a href="https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit" target="_blank" rel="noopener">シートを開く</a></p></section>`;
+  const ev = events(), t0 = today0();
+  const seg = `<div class="seg">${[['month', '月'], ['week', '週'], ['row', '行'], ['ahyo', 'A票']].map(([k, n]) => `<button class="${calView === k ? 'on' : ''}" onclick="calView='${k}';localStorage.setItem('jn_calview','${k}');render()">${n}</button>`).join('')}</div>`;
+  const badge = e => `<span class="badge ${e.k.includes('締切') ? 'warn' : e.k === '試験' ? '' : 'gray'}">${e.k}</span>${e.tent ? ' <span class="badge gray">仮</span>' : ''}`;
+  const evRow = e => `<div class="row ${e.tent ? 'tentrow' : ''}" style="${e.d < t0 ? 'opacity:.45' : ''}"><div>${badge(e)} ${esc(e.name)} <span class="muted">${esc(e.sub)}</span></div><div style="text-align:right;white-space:nowrap"><b>${md(e.d)}</b><br>${limTag(e.d)}</div></div>`;
+  const empty = '<section class="card"><p class="muted">まだ日程がありません。受験校リスト（シート）に入力すると表示されます。</p></section>';
+  let body = '';
+  if (!ev.length) body = empty;
+  else if (calView === 'month') {
+    if (!calM) { const n = ev.find(e => e.d >= t0) || ev[ev.length - 1]; calM = new Date(n.d.getFullYear(), n.d.getMonth(), 1); }
+    const y = calM.getFullYear(), m = calM.getMonth(), first = new Date(y, m, 1).getDay(), last = new Date(y, m + 1, 0).getDate();
+    const inM = ev.filter(e => e.d.getFullYear() === y && e.d.getMonth() === m);
+    let g = [...wd].map(d => `<div class="h">${d}</div>`).join('') + '<div></div>'.repeat(first);
+    for (let d = 1; d <= last; d++) {
+      const es = inM.filter(e => e.d.getDate() === d), exD = es.find(e => e.k === '試験' && !e.tent), exT = es.find(e => e.k === '試験' && e.tent), dl = es.find(e => e.k !== '試験');
+      const isT = +new Date(y, m, d) === +t0;
+      g += `<div class="${exD ? 'ex' : ''} ${exT ? 'ext' : ''} ${isT ? 'td' : ''}">${d}${dl ? '<i class="dot"></i>' : ''}</div>`;
+    }
+    body = `<section class="card"><h2><button class="plain" onclick="calM=new Date(${y},${m - 1},1);render()">‹</button>${y}年${m + 1}月<button class="plain" onclick="calM=new Date(${y},${m + 1},1);render()">›</button></h2><div class="month">${g}</div>
+      <p class="muted" style="margin:8px 0 0">塗り＝試験（決定）、点線＝試験（仮置き）、点＝締切・発表</p></section>
+      <section class="card">${inM.length ? inM.map(evRow).join('') : '<p class="muted">この月の予定はありません。</p>'}</section>`;
+  } else if (calView === 'week') {
+    if (!calW) { calW = new Date(t0); calW.setDate(t0.getDate() - ((t0.getDay() + 6) % 7)); }
+    const days = [...Array(7)].map((_, i) => { const d = new Date(calW); d.setDate(calW.getDate() + i); return d; });
+    const prev = new Date(calW); prev.setDate(prev.getDate() - 7); const next = new Date(calW); next.setDate(next.getDate() + 7);
+    body = `<section class="card"><h2><button class="plain" onclick="calW=new Date(${+prev});render()">‹</button>${md(days[0])}〜${md(days[6])}<button class="plain" onclick="calW=new Date(${+next});render()">›</button></h2>
+      ${days.map(d => { const es = ev.filter(e => +e.d === +d); return `<div class="row ${+d === +t0 ? 'tdrow' : ''}"><b style="white-space:nowrap">${d.getDate()} ${wd[d.getDay()]}</b><div style="text-align:right">${es.length ? es.map(e => `<div>${badge(e)} ${esc(e.name)} ${limTag(e.d)}</div>`).join('') : '<span class="muted">予定なし</span>'}</div></div>`; }).join('')}</section>
+      <p class="muted" style="text-align:center"><button class="plain" onclick="const t=today0();calW=new Date(t);calW.setDate(t.getDate()-((t.getDay()+6)%7));render()">今週に戻る</button></p>`;
+  } else if (calView === 'row') {
+    const sch = st.data.schools.filter(o => o.x[20] !== '辞退').map(o => ({ o, ex: serialToDate(o.x[2]), ps: procState(o.x) })).sort((a, b) => (a.ex || 9e15) - (b.ex || 9e15));
+    body = sch.length ? sch.map(({ o, ex, ps }) => { const x = o.x, tent = isTent(x);
+      return `<section class="card ${tent ? 'tent' : ''}" onclick="st.procOf='${esc(skey(x))}';planView='list';go('plan')"><div class="row"><div>${tent ? '<span class="badge gray">仮</span> ' : ''}<b>${esc(schoolName(x))}</b><br><span class="muted">${esc(x[6] || x[1] || '')}　試験 ${ex ? md(ex) : '未定'}</span></div>
+      <div style="text-align:right">${ex ? limTag(ex) : ''}<br>${!tent && ps.next && ps.next.due ? limTag(ps.next.due, ps.next.item.replace(/（.*）/, '') + ' ') : tent ? '<span class="muted">未決定</span>' : ''}</div></div></section>`; }).join('') : empty;
+  } else {
+    const cols = st.data.schools.filter(o => o.x[20] !== '辞退' && serialToDate(o.x[2])).map(o => ({ x: o.x, d: serialToDate(o.x[2]) })).sort((a, b) => a.d - b.d);
+    const tc = c => isTent(c.x) ? ' class="tentc"' : '';
+    body = cols.length ? `<section class="card"><div class="tbl"><table class="ahyo"><tr><th>試験日</th>${cols.map(c => `<th${tc(c)}>${md(c.d)}</th>`).join('')}</tr>
+      <tr><th>大学</th>${cols.map(c => `<td${tc(c)}>${esc(c.x[3])}</td>`).join('')}</tr><tr><th>学部</th>${cols.map(c => `<td${tc(c)}>${esc(c.x[4] || '')}</td>`).join('')}</tr>
+      <tr><th>学科</th>${cols.map(c => `<td${tc(c)}>${esc(c.x[5] || '')}</td>`).join('')}</tr><tr><th>方式</th>${cols.map(c => `<td${tc(c)}>${c.x[1] === '共テ利用' ? '○' : '●'} ${esc(c.x[6] || '')}</td>`).join('')}</tr>
+      <tr><th>あと</th>${cols.map(c => `<td${tc(c)}>${limTag(c.d)}</td>`).join('')}</tr></table></div>
+      <p class="muted">○＝共テ利用、●＝個別試験、点線＝仮置き。塾に出す清書は<a href="https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit" target="_blank" rel="noopener">シート</a>の「A票（紙様式）」から印刷します。</p></section>` : empty;
+  }
+  $('#view').innerHTML = seg + body;
 }
 let planView = 'list';
 function renderPlan() {
   header('戦略', examCount());
   const tabs = `<div class="chips" style="margin-bottom:4px"><button class="chip ${planView === 'list' ? 'on' : ''}" onclick="planView='list';render()">受験校</button><button class="chip ${planView === 'cmp' ? 'on' : ''}" onclick="planView='cmp';render()">要項比較</button></div>`;
+  if (planView === 'list' && st.procOf) {
+    const o = st.data.schools.find(o => skey(o.x) === st.procOf);
+    if (o) { const x = o.x, ps = procState(x), ex = serialToDate(x[2]), tent = isTent(x);
+      $('#view').innerHTML = `<section class="card"><button class="plain" onclick="st.procOf=null;render()">‹ 受験校の一覧</button><h2 style="margin-top:6px">${esc(schoolName(x))} ${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}</h2>
+        <div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}</span><span>試験 ${ex ? md(ex) : '未定'} ${ex ? limTag(ex) : ''}</span></div>
+        ${tent ? `<button style="width:100%;margin-top:8px" onclick="setDecided(${o.row})">決定にする</button>` : ''}</section>
+        <section class="card"><h2>手続き <small>${ps.n}／${ps.list.length} 完了</small></h2><div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div>
+        ${ps.list.map((p, i) => `<button class="chk ${p.done ? 'd' : ''}" onclick="toggleProc(${i})"><i>${p.done ? '✓' : ''}</i><span>${esc(p.item)}</span><span class="r">${p.done ? `<span class="muted">${esc(String(p.done).slice(5).replace('-', '/'))} 完了</span>` : p.due ? `${md(p.due)} ${limTag(p.due)}` : '<span class="muted">期限未入力</span>'}</span></button>`).join('')}
+        <p class="muted">期限は受験校リストの出願締切・発表日・手続締切から自動で入ります。チェックするとシートの「手続き進捗」に完了日が残ります。必ず要項の原文で確認してください。</p></section>`;
+      return; }
+    st.procOf = null;
+  }
   if (planView === 'list') {
+    const live = st.data.schools.filter(o => o.x[20] !== '辞退'), dec = live.filter(o => !isTent(o.x)), ten = live.filter(o => isTent(o.x));
+    const card = o => { const x = o.x, tent = isTent(x), ps = procState(x), ex = serialToDate(x[2]);
+      return `<section class="card ${tent ? 'tent' : ''}"><div onclick="st.procOf='${esc(skey(x))}';render()" style="cursor:pointer"><h2><span>${esc(schoolName(x))} ${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}</span><small>${tent ? '試験 ' + (ex ? md(ex) : '未定') : ps.n + '／' + ps.list.length + ' 完了'}</small></h2>
+      ${tent ? `<div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}${x[16] ? '・' + esc(x[16]) : ''}</span>${ex ? limTag(ex) : ''}</div>` : `<div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div><div class="row"><span>次：${ps.next ? esc(ps.next.item) : 'すべて完了'}</span>${ps.next && ps.next.due ? `<span>${md(ps.next.due)} ${limTag(ps.next.due)}</span>` : ''}</div>`}</div>
+      ${tent ? `<button class="ghost" style="margin-top:6px" onclick="setDecided(${o.row})">決定にする</button>` : ''}</section>`; };
+    $('#view').innerHTML = tabs + (live.length ? `<p class="muted" style="margin:0 4px">決定 ${dec.length}校／仮置き ${ten.length}校。押すと手続きの一覧を開きます。</p>` + dec.map(card).join('') + ten.map(card).join('') : '<section class="card"><p class="muted">受験校リストが空です。「発見」の提案から採用するか、シートに入力してください。</p></section>');
+    return;
+  }
+  if (false) {
     const rows = st.data.schools.map(o => o.x);
     $('#view').innerHTML = tabs + `<section class="card"><h2>受験校 <small>${rows.length}校</small></h2>${rows.length ? rows.map(x => `<div class="row"><div><b>${esc(x[3])}</b> ${esc(x[4] || '')} ${esc(x[5] || '')}<br><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}</span></div><div style="text-align:right">${x[16] ? `<span class="badge ${x[16] === '安全校' ? 'ok' : x[16] === '目標校' ? 'warn' : ''}">${esc(x[16])}</span>` : ''}<br><span class="muted">${esc(x[20] || '')}</span></div></div>`).join('') : '<p class="muted">受験校リストが空です。「発見」の提案から採用するか、シートに入力してください。</p>'}</section>`;
     return;
@@ -505,7 +602,7 @@ if (st.demo && !st.data.schools.length && !st.data.profile.登録日) st.data = 
 function demoData() { // デモ表示用の架空データ（実在の大学・個人情報は含めない）
   const d = n => { const x = new Date(); x.setDate(x.getDate() + n); return ymd(x); };
   return {
-    profile: {}, study: [], backup: [],
+    profile: {}, study: [], backup: [], procs: [],
     schools: [{ row: 6, x: ['', '共テ利用', '2027-01-16', 'サンプルA大学', '法学部', '', '共テ利用', '', d(10), '必着', d(45), d(55), '', '', '', 1, '実力相応校', '', '', '', '検討中'] },
       { row: 7, x: ['', '一般', d(70), 'サンプルB大学', '経済学部', '', '個別', '', d(30), 'Web完了', d(80), d(88), '', '', '', 2, '目標校', '', '', '', '検討中'] }],
     advice: [{ show: '表示', theme: '覚え方', body: '読み返すより、思い出す練習（小テスト・問題演習）の方が記憶に残りやすいとされます。今日の範囲を3問だけ自分で解いてみるのも一つの方法です。', title: 'Dunlosky et al. (2013) Psychological Science in the Public Interest', url: 'https://doi.org/10.1177/1529100612453266', ch: '学術論文', checked: '（デモ）' }],
