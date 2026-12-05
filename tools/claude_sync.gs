@@ -4,6 +4,7 @@
  *    - 同じ日に2つ以上ある場合は、紙のルールどおり近くの空き日程の列に入れ、「実施日」の行に本当の日付を表示
  *    - 難易度はランク（MI・M・0〜7）の行に ○（共テ利用）/●（個別）と（志望順位）を表示
  * 2) Claudeが Drive「受験管理/Claude連携」に置いたデータ（要項データ・アドバイス・Claude提案）をシートへ取り込む
+ * 3) 比較表: 要項データを「列＝大学・学部・学科・方式、行＝項目」に並べ替え、リンクは列ごとに1回だけ表示
  * 初回だけ installSyncTrigger を実行（以後15分ごとに自動）。すぐ反映したいときは syncNow を実行。
  */
 const SYNC_FOLDER_ID = '1o5tekO1TFhSYZZpgwUkdpvkI_sZHCDVw'; // Drive「受験管理/Claude連携」
@@ -13,13 +14,14 @@ function installSyncTrigger() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'syncNow').forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('syncNow').timeBased().everyMinutes(15).create();
   PropertiesService.getDocumentProperties().deleteProperty('paperHash');
+  PropertiesService.getDocumentProperties().deleteProperty('cmpHash');
   syncNow();
 }
 
 function syncNow() {
   const lock = LockService.getDocumentLock();
   if (!lock.tryLock(30000)) return;
-  try { importClaudeData(); buildPaperA(); } finally { lock.releaseLock(); }
+  try { importClaudeData(); buildPaperA(); buildCompareSheet(); } finally { lock.releaseLock(); }
 }
 
 /* ---------------- A票（紙様式） ---------------- */
@@ -147,4 +149,49 @@ function importClaudeData() {
     } catch (e) { msg = 'エラー: ' + e.message; }
     if (log) log.appendRow([Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss'), 'Claude取込', f.getName(), msg, 'Claude']);
   }
+}
+
+/* ---------------- 比較表（要項データの並べ替え表示） ---------------- */
+function buildCompareSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const src = ss.getSheetByName('要項データ'); if (!src) return;
+  const last = src.getLastRow();
+  const data = last > 1 ? src.getRange(2, 1, last - 1, 15).getDisplayValues().filter(r => r[0]) : [];
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(data)));
+  const props = PropertiesService.getDocumentProperties();
+  let sh = ss.getSheetByName('比較表');
+  if (sh && props.getProperty('cmpHash') === hash) return;
+  if (!sh) sh = ss.insertSheet('比較表');
+  const ORDER = ['出願期間', '試験日', '合格発表日', '入学手続締切日', '入学検定料', '試験科目・配点', '第1段階選抜'];
+  const cols = [], idx = new Map(), items = [];
+  data.forEach(r => {
+    const k = r.slice(0, 4).join('｜');
+    if (!idx.has(k)) { idx.set(k, cols.length); cols.push({ h: r.slice(0, 4), pdf: r[10], url: r[7], doc: r[8], year: r[11], states: new Set(), cells: {} }); }
+    const c = cols[idx.get(k)]; c.states.add(r[14] || '未照合');
+    if (items.indexOf(r[4]) < 0) items.push(r[4]);
+    const txt = r[5] + (r[6] ? '\n注：' + r[6] : '') + (r[9] ? '\n（p.' + r[9] + '）' : '');
+    c.cells[r[4]] = c.cells[r[4]] ? c.cells[r[4]] + '\n―\n' + txt : txt;
+  });
+  items.sort((a, b) => ((ORDER.indexOf(a) + 1) || 99) - ((ORDER.indexOf(b) + 1) || 99));
+  const H = ['大学', '学部', '学科', '方式', '年度', '要項PDF', '公式ページ', '照合状態'];
+  const nr = H.length + items.length, nc = cols.length + 1;
+  sh.clear(); sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
+  if (!cols.length) { sh.getRange(1, 1).setValue('要項データが入ると、ここに大学・学部・方式ごとの列で並びます。'); props.setProperty('cmpHash', hash); return; }
+  if (sh.getMaxColumns() < nc) sh.insertColumnsAfter(sh.getMaxColumns(), nc - sh.getMaxColumns());
+  if (sh.getMaxRows() < nr) sh.insertRowsAfter(sh.getMaxRows(), nr - sh.getMaxRows());
+  const link = (u, t) => u ? '=HYPERLINK("' + String(u).replace(/"/g, '%22') + '","' + t + '")' : '';
+  const v = H.map((h, i) => [h].concat(cols.map(c => i < 4 ? c.h[i] : i === 4 ? c.year : i === 5 ? link(c.pdf, '要項PDFを開く') : i === 6 ? (c.url && c.url !== c.pdf ? link(c.url, '公式ページを開く') : '') : [...c.states].join('／'))));
+  items.forEach(it => v.push([it].concat(cols.map(c => c.cells[it] || ''))));
+  sh.getRange(1, 1, nr, nc).setNumberFormat('@');
+  sh.getRange(1, 1, nr, nc).setValues(v);
+  sh.getRange(6, 2, 2, nc - 1).setNumberFormat('General');
+  sh.getRange(6, 2, 2, nc - 1).setFormulas(v.slice(5, 7).map(r => r.slice(1)));
+  sh.getRange(1, 1, nr, nc).setWrap(true).setVerticalAlignment('top').setFontSize(10).setBorder(true, true, true, true, true, true, '#BBBBBB', SpreadsheetApp.BorderStyle.SOLID);
+  sh.getRange(1, 1, nr, 1).setBackground('#000000').setFontColor('#FFFFFF').setFontWeight('bold');
+  sh.getRange(1, 2, 4, nc - 1).setBackground('#DDEBF7').setFontWeight('bold');
+  sh.getRange(5, 2, 4, nc - 1).setBackground('#F2F2F2');
+  sh.setColumnWidth(1, 110); sh.setColumnWidths(2, nc - 1, 200);
+  sh.setFrozenRows(H.length); sh.setFrozenColumns(1);
+  cols.forEach((c, i) => { if (c.year && String(c.year).indexOf('2027') < 0) sh.getRange(5, i + 2).setBackground('#FCDEDB'); if ([...c.states].some(s => s.indexOf('要照合') === 0)) sh.getRange(8, i + 2).setBackground('#FDEEE3'); });
+  props.setProperty('cmpHash', hash);
 }
