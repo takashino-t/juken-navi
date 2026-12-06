@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.3', APP_RELEASED = '2026-12-06';
+const APP_VERSION = '1.0.4', APP_RELEASED = '2026-12-06';
 const CHANGELOG = [
+  ['1.0.4', '2026-12-06', 'LINEから開いたときは自動でSafariに切り替え（アプリ内ブラウザはGoogleログイン不可）'],
   ['1.0.3', '2026-12-06', 'ホーム画面アプリでGoogleログインが白紙になる不具合を修正'],
   ['1.0.2', '2026-12-06', 'A票の上部を1行に圧縮（記入欄は「編集」時のみ表示）'],
   ['1.0.1', '2026-12-06', '保護者モードに「試しに置く」（保護者の端末だけ・本人のデータは変えない）／設定に「アドバイスの確認」（根拠を見て表示・非表示）／保護者のTodayにアドバイス'],
@@ -116,6 +117,11 @@ function initAuth() {
 /* ホーム画面アプリ（iOSのスタンドアロン表示）ではポップアップが白紙になるため、ページ移動（リダイレクト）方式でログインする */
 const standalone = () => !!(navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches);
 const APP_URL = location.origin + location.pathname.replace(/index\.html$/, '');
+/* LINE・Instagram等のアプリ内ブラウザはGoogleがログインを許可しないため、Safariへ誘導する */
+const inApp = () => /\bLine\/|FBAN|FBAV|Instagram|MicroMessenger|KAKAOTALK/i.test(navigator.userAgent);
+(() => { const q = new URLSearchParams(location.search);
+  if (/\bLine\//i.test(navigator.userAgent) && !q.has('openExternalBrowser')) { q.set('openExternalBrowser', '1'); location.replace(location.pathname + '?' + q + location.hash); }
+  else if (q.has('openExternalBrowser') && !inApp()) { q.delete('openExternalBrowser'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); } })();
 function signInRedirect(silent) {
   const state = Math.random().toString(36).slice(2); localStorage.setItem('jn_oauth_state', state);
   const q = new URLSearchParams({ client_id: CFG.CLIENT_ID, redirect_uri: APP_URL, response_type: 'token', scope: SCOPE, include_granted_scopes: 'true', state });
@@ -380,8 +386,11 @@ function renderLogin() {
   $('#tabs').style.display = 'none';
   $('#view').innerHTML = `<section class="card"><h2>はじめに</h2>
     <p>受験予定と勉強の記録は、Googleドライブの受験管理シートに保存します。端末を替えても、アプリを消しても記録は残ります。</p>
-    <button onclick="signIn(false)">Googleでログイン</button>
-    <p class="muted">家族で共有しているGoogleアカウントでログインしてください。</p></section>`;
+    ${inApp() ? `<p><b>LINEなどのアプリ内ではGoogleにログインできません。Safariで開いてください。</b></p>
+    <a class="btn" href="${APP_URL}?openExternalBrowser=1" target="_blank" rel="noopener">Safariで開く</a>
+    <button class="ghost" onclick="navigator.clipboard?.writeText('${APP_URL}').then(()=>toast('アドレスをコピーしました。Safariに貼り付けてください'))">アドレスをコピー</button>
+    <p class="muted">開かないときは、右下の「︙」から「ブラウザで開く」を選んでください。</p>` : `<button onclick="signIn(false)">Googleでログイン</button>
+    <p class="muted">家族で共有しているGoogleアカウントでログインしてください。</p>`}</section>`;
 }
 /* 初回登録（6ステップ） */
 function renderOnboard() {
