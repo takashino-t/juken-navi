@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.2', APP_RELEASED = '2026-12-06';
+const APP_VERSION = '1.0.3', APP_RELEASED = '2026-12-06';
 const CHANGELOG = [
+  ['1.0.3', '2026-12-06', 'ホーム画面アプリでGoogleログインが白紙になる不具合を修正'],
   ['1.0.2', '2026-12-06', 'A票の上部を1行に圧縮（記入欄は「編集」時のみ表示）'],
   ['1.0.1', '2026-12-06', '保護者モードに「試しに置く」（保護者の端末だけ・本人のデータは変えない）／設定に「アドバイスの確認」（根拠を見て表示・非表示）／保護者のTodayにアドバイス'],
   ['1.0.0', '2026-12-06', '設定（歯車）と版表示・更新のお知らせ／要項比較から受験校に追加／勉強時間は本人だけの保存領域へ（共有範囲を選択）／模試タイマーを自由に登録／集中音に雨・焚き火・波・風・川／目標時間タイマーと集中モード／タブ名を英語に／保護者モード（深緑・本人に提案）／要項比較を志望系統・科目で絞り込み'],
@@ -112,7 +113,25 @@ function initAuth() {
   });
   return true;
 }
-function signIn(silent) { if (!initAuth()) { toast('ログイン部品を読み込み中です。少し待って再度押してください'); return; } st.tokenClient.requestAccessToken({ prompt: silent ? '' : 'select_account', include_granted_scopes: true }); }
+/* ホーム画面アプリ（iOSのスタンドアロン表示）ではポップアップが白紙になるため、ページ移動（リダイレクト）方式でログインする */
+const standalone = () => !!(navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches);
+const APP_URL = location.origin + location.pathname.replace(/index\.html$/, '');
+function signInRedirect(silent) {
+  const state = Math.random().toString(36).slice(2); localStorage.setItem('jn_oauth_state', state);
+  const q = new URLSearchParams({ client_id: CFG.CLIENT_ID, redirect_uri: APP_URL, response_type: 'token', scope: SCOPE, include_granted_scopes: 'true', state });
+  if (!silent) q.set('prompt', 'select_account');
+  location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + q;
+}
+function takeRedirectToken() {
+  if (!location.hash.includes('access_token=') && !location.hash.includes('error=')) return;
+  const h = new URLSearchParams(location.hash.slice(1)); history.replaceState(null, '', location.pathname + location.search);
+  const ok = h.get('state') && h.get('state') === localStorage.getItem('jn_oauth_state'); localStorage.removeItem('jn_oauth_state');
+  if (!ok || h.get('error') || !h.get('access_token')) { setTimeout(() => toast('ログインできませんでした'), 500); return; }
+  st.token = h.get('access_token'); st.tokenExp = Date.now() + ((+h.get('expires_in') || 3600) - 60) * 1000;
+  st.privOK = (h.get('scope') || '').split(' ').includes(SCOPE_PRIV);
+  localStorage.setItem(LS.session, '1'); st.afterRedirect = true;
+}
+function signIn(silent) { if (!st.demo && standalone()) return signInRedirect(silent); if (!initAuth()) { toast('ログイン部品を読み込み中です。少し待って再度押してください'); return; } st.tokenClient.requestAccessToken({ prompt: silent ? '' : 'select_account', include_granted_scopes: true }); }
 const authed = () => st.token && Date.now() < st.tokenExp;
 
 /* ---------- Sheets API ---------- */
@@ -1106,8 +1125,9 @@ function demoData() { // デモ表示用の架空データ（実在の大学・�
   };
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+takeRedirectToken();
 render();
 checkUpdate();
 if (session() && st.tab !== "focus") tick();
-window.addEventListener('load', () => { if (!st.demo && localStorage.getItem(LS.session)) { const t = setInterval(() => { if (window.google?.accounts?.oauth2) { clearInterval(t); initAuth(); } }, 300); } });
+window.addEventListener('load', () => { if (st.afterRedirect) { st.afterRedirect = false; syncAll(); } if (!st.demo && localStorage.getItem(LS.session)) { const t = setInterval(() => { if (window.google?.accounts?.oauth2) { clearInterval(t); initAuth(); } }, 300); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (st.tab === 'focus' || st.focusOn || session()) tick(); checkUpdate(); } });
