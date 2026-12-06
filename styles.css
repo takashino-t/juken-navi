@@ -257,3 +257,13 @@ details.adv summary::-webkit-details-marker{display:none}
 /* 要項比較：横向き・広い画面では1列で全幅、iPhone縦は項目欄を細く */
 @media (min-width:768px){#view.plan-cmp{column-count:1!important}}
 @media (max-width:600px){.tbl tr>:first-child{min-width:60px;width:60px;max-width:60px;padding:6px 4px;font-size:11px;line-height:1.35}.tbl th:not(:first-child),.tbl td{min-width:132px}}
+
+/* v1.0.2 A票上部を圧縮 */
+.ap-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;margin-bottom:8px}
+.ap-tl{display:flex;align-items:baseline;gap:8px;border-bottom:1.5px solid var(--ink);padding-bottom:2px}.ap-yr{font-size:14px}.ap-title{font-size:17px;letter-spacing:.5px}
+.ap-note{flex:1 1 260px;font-size:9.5px;line-height:1.4;padding:0}
+.ap-due{margin:0 0 0 auto;display:flex;align-items:center;gap:12px;white-space:nowrap}.ap-act{float:none}
+.ap-top .ap-info{flex:1 1 100%}
+.ap-inl{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:2px 16px;font-size:11px}.ap-inl small{color:var(--sub);font-size:9px;margin-right:4px}
+@media (max-width:1099px){.ap-top{display:flex}}
+.ap-top .ap-info{grid-template-columns:repeat(4,minmax(0,1fr))}@media (max-width:700px){.ap-top .ap-info{grid-template-columns:1fr 1fr}}
