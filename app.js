@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.10', APP_RELEASED = '2026-12-06';
+const APP_VERSION = '1.0.11', APP_RELEASED = '2026-12-06';
 const CHANGELOG = [
+  ['1.0.11', '2026-12-06', 'シートを読み込めていないときに空の画面を出さず、原因と「ログインし直す」ボタンを表示'],
   ['1.0.10', '2026-12-06', 'A票：縦書きの括弧・長音を縦書き用に／難易度と入試科目を要項データ（河合塾の予想ボーダー・試験科目）から自動記入'],
   ['1.0.9', '2026-12-06', '保護者モードからも要項比較の学部・方式を「候補」として受験校リストに登録できるように（決定は本人だけ）'],
   ['1.0.8', '2026-12-06', 'iPhoneでも塾提出A票を紙の様式どおりに表示（画面幅に縮小・ピンチで拡大）／要項比較で選んだ学部・方式をまとめて候補に追加'],
@@ -140,6 +141,8 @@ function takeRedirectToken() {
   if (!ok || h.get('error') || !h.get('access_token')) { setTimeout(() => toast(h.get('error') === 'interaction_required' || h.get('error') === 'login_required' ? '「再接続」を押してログインしてください' : 'ログインできませんでした'), 500); return; }
   st.token = h.get('access_token'); st.tokenExp = Date.now() + ((+h.get('expires_in') || 3600) - 60) * 1000;
   st.privOK = (h.get('scope') || '').split(' ').includes(SCOPE_PRIV);
+  st.sheetOK = (h.get('scope') || '').split(' ').includes('https://www.googleapis.com/auth/spreadsheets');
+  if (!st.sheetOK) { st.meta.lastError = nowStr() + ' Googleの画面でスプレッドシートへのアクセスが許可されていません'; save(LS.meta, st.meta); }
   localStorage.setItem(LS.session, '1'); st.afterRedirect = true;
 }
 function signIn(silent) { if (!st.demo) return signInRedirect(silent); /* 全環境でページ移動方式 */ if (!initAuth()) { toast('ログイン部品を読み込み中です。少し待って再度押してください'); return; } st.tokenClient.requestAccessToken({ prompt: silent ? '' : 'select_account', include_granted_scopes: true }); }
@@ -343,9 +346,10 @@ async function send(op) {
 async function syncAll() {
   if (st.demo) return;
   if (!authed()) { render(); return; }
+  st.loading = true; render();
   try { await ensureSheets(); await flush(); await readAll(); await syncPriv(); if (!viewer()) pushShare(); checkUpdate(); toast('最新の状態に更新しました'); }
   catch (e) { st.meta.lastError = nowStr() + ' ' + e.message; save(LS.meta, st.meta); toast('更新に失敗しました（端末内の記録は保持されています）'); }
-  render();
+  st.loading = false; render();
 }
 window.addEventListener('online', () => { if (authed()) flush(); });
 
@@ -374,6 +378,7 @@ function render() {
   const needOnboard = (!st.data.profile['登録日'] && !localStorage.getItem('jn_viewer')) || st.editing;
   $('#tabs').style.display = needOnboard ? 'none' : '';
   if (!st.demo && !authed() && !localStorage.getItem(LS.session)) return renderLogin();
+  if (!st.demo && !st.meta.lastRead) return renderNotLoaded();
   if (needOnboard) return renderOnboard();
   st.noGear = false;
   $('#view').className = 'v-' + st.tab + (st.tab === 'cal' ? ' cal-' + calView : '') + (st.tab === 'plan' ? ' plan-' + planView : '');
@@ -385,6 +390,25 @@ function syncBadge() {
   const txt = st.demo ? 'デモ表示（保存されません）' : q ? `送信待ち ${q}件` : `保存済み ${st.meta.lastWrite || st.meta.lastRead || ''}`;
   const login = !st.demo && !authed() ? ` <button class="plain" onclick="signIn(true)">再接続</button>` : '';
   return `<p class="muted" style="margin:0"><span class="status-dot ${cls === 'ok' ? '' : cls}"></span>${esc(txt)}${login} <button class="plain" onclick="go('settings')">保存状況 ›</button></p>`;
+}
+function errText(e) {
+  e = String(e || '');
+  if (/許可されていません|insufficient|PERMISSION_DENIED|403/i.test(e)) return 'ログインしたGoogleアカウントに、受験管理シートを開く権限がないか、Googleの画面で「スプレッドシート」へのアクセスにチェックが入っていません。';
+  if (/401|UNAUTHENTICATED/i.test(e)) return 'ログインの有効期限が切れています。';
+  if (/404/.test(e)) return '受験管理シートが見つかりません。';
+  if (/Failed to fetch|NetworkError/i.test(e)) return '通信できませんでした。';
+  return e ? 'シートの読み込みでエラーが出ました。' : '';
+}
+function renderNotLoaded() { // シートを一度も読み込めていない端末では、空の画面を出さない
+  st.noGear = true;
+  header('受験ナビ');
+  $('#tabs').style.display = 'none';
+  const e = st.meta.lastError || '';
+  $('#view').innerHTML = st.loading || (authed() && !e) ? `<section class="card"><h2>受験管理シートを読み込んでいます</h2><p class="muted">数秒で表示されます。</p></section>` : `<section class="card"><h2>受験管理シートを読み込めていません</h2>
+    ${e ? `<p>${esc(errText(e))}</p><p class="muted" style="font-size:12px">${esc(e)}</p>` : `<p>ログインが切れています。</p>`}
+    <button style="width:100%" onclick="signIn(false)">Googleでログインし直す</button>
+    <p class="muted">アカウントの選択では、受験管理シートを共有している家族のアカウントを選んでください。権限の確認画面が出たら、すべての項目にチェックを入れて「続行」を押してください。</p>
+    ${authed() ? '<button class="ghost" style="width:100%;margin-top:6px" onclick="syncAll()">もう一度読み込む</button>' : ''}</section>`;
 }
 function renderLogin() {
   st.noGear = true;
