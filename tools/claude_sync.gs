@@ -64,7 +64,7 @@ function buildPaperA() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const src = ss.getSheetByName('受験校リスト');
   const rows = src.getRange(6, 1, 200, 26).getValues();
-  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v4' + JSON.stringify(rows)));
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v5' + JSON.stringify(rows)));
   const props = PropertiesService.getDocumentProperties();
   let sh = ss.getSheetByName(PAPER_SHEET);
   if (sh && props.getProperty('paperHash') === hash) return; // 変更なし
@@ -78,6 +78,7 @@ function buildPaperA() {
   if (!sh) sh = ss.insertSheet(PAPER_SHEET, 2);
   if (sh.getMaxColumns() < NC) sh.insertColumnsAfter(sh.getMaxColumns(), NC - sh.getMaxColumns());
   if (sh.getMaxRows() < NR) sh.insertRowsAfter(sh.getMaxRows(), NR - sh.getMaxRows());
+  sh.setFrozenRows(0); sh.setFrozenColumns(0); // 先に固定を解除（固定境界をまたぐ結合エラー防止）
   sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart(); sh.clear();
 
   const v = []; for (let r = 0; r < NR; r++) v.push(new Array(NC).fill(''));
@@ -130,10 +131,21 @@ function buildPaperA() {
   p.slots.forEach((s, i) => { if (!s.first) return; const c = sh.getRange(HR, D0 + i); if (s.d.getDay() === 0) c.setFontColor('#C00000'); else if (s.d.getDay() === 6) c.setFontColor('#0070C0'); });
   sh.setColumnWidth(1, 22); sh.setColumnWidths(2, 2, 34); sh.setColumnWidth(4, 26); sh.setColumnWidths(C0, NC - C0 + 1, 22);
   sh.setRowHeight(HR, 34); sh.setRowHeights(RU, 3, 100); sh.setRowHeight(RU + 3, 80); sh.setRowHeights(R0, NR - R0 + 1, 18);
-  sh.setFrozenRows(HR); sh.setFrozenColumns(4);
+  safeFreeze(sh, HR, 4);
   sh.getRange(HR, 4, NR - HR + 1, 1).setBorder(null, null, null, true, null, null, black, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
   [R0, RS, RJ].forEach(r => sh.getRange(r, 1, 1, NC).setBorder(true, null, null, null, null, null, black, SpreadsheetApp.BorderStyle.SOLID_MEDIUM));
   props.setProperty('paperHash', hash);
+}
+
+/** 固定行・列を設定する。固定の境界をまたぐ結合セルがあれば先に解除し、それでも失敗したら固定なしで続行（同期全体は止めない） */
+function safeFreeze(sh, rows, cols) {
+  const all = sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).getMergedRanges();
+  all.forEach(m => {
+    const r1 = m.getRow(), r2 = m.getLastRow(), c1 = m.getColumn(), c2 = m.getLastColumn();
+    if ((rows > 0 && r1 <= rows && r2 > rows) || (cols > 0 && c1 <= cols && c2 > cols)) m.breakApart();
+  });
+  try { sh.setFrozenRows(rows); } catch (e) { console.warn('行の固定をスキップ: ' + e.message); }
+  try { sh.setFrozenColumns(cols); } catch (e) { console.warn('列の固定をスキップ: ' + e.message); }
 }
 
 /* ---------------- Claudeからのデータ取り込み ---------------- */
@@ -192,7 +204,8 @@ function buildCompareSheet() {
   items.sort((a, b) => ((ORDER.indexOf(a) + 1) || 99) - ((ORDER.indexOf(b) + 1) || 99));
   const H = ['大学', '学部', '学科', '方式', '年度', '要項PDF', '公式ページ', '照合状態'];
   const nr = H.length + items.length, nc = cols.length + 1;
-  sh.clear(); sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
+  sh.setFrozenRows(0); sh.setFrozenColumns(0);
+  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart(); sh.clear();
   if (!cols.length) { sh.getRange(1, 1).setValue('要項データが入ると、ここに大学・学部・方式ごとの列で並びます。'); props.setProperty('cmpHash', hash); return; }
   if (sh.getMaxColumns() < nc) sh.insertColumnsAfter(sh.getMaxColumns(), nc - sh.getMaxColumns());
   if (sh.getMaxRows() < nr) sh.insertRowsAfter(sh.getMaxRows(), nr - sh.getMaxRows());
@@ -208,7 +221,7 @@ function buildCompareSheet() {
   sh.getRange(1, 2, 4, nc - 1).setBackground('#DDEBF7').setFontWeight('bold');
   sh.getRange(5, 2, 4, nc - 1).setBackground('#F2F2F2');
   sh.setColumnWidth(1, 110); sh.setColumnWidths(2, nc - 1, 200);
-  sh.setFrozenRows(H.length); sh.setFrozenColumns(1);
+  safeFreeze(sh, H.length, 1);
   cols.forEach((c, i) => { if (c.year && String(c.year).indexOf('2027') < 0) sh.getRange(5, i + 2).setBackground('#FCDEDB'); if ([...c.states].some(s => s.indexOf('要照合') === 0)) sh.getRange(8, i + 2).setBackground('#FDEEE3'); });
   props.setProperty('cmpHash', hash);
 }
