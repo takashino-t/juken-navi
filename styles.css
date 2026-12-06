@@ -238,3 +238,12 @@ button.xs{font-size:11px;padding:2px 6px}
 #focusView .fctl button{background:#ffffff26;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);color:#fff;border:1px solid #fff4;font-weight:500;flex:1;max-width:130px}
 #focusView.quiet .fctl{opacity:0;pointer-events:none}
 @media (prefers-reduced-motion:reduce){#focusView .fctl{transition:none}}
+
+/* 保護者モード：深緑 */
+body.pm{--pri:#1F5C45;--pri2:#174634;--pri-bg:#DDEFE5;--bg:#EEF5F1}
+#pmBar{background:#1F5C45;color:#fff;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(6px + env(safe-area-inset-top)) 20px 6px}
+#pmBar span{opacity:.85}
+body.pm #top{padding-top:12px}
+.badge.pmb{background:#DDEFE5;color:#1F5C45}
+.badge.find{background:#FFF1E6;color:#B4470C}
+.chip.on .badge.find{background:#fff;color:#B4470C}
