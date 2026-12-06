@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.5', APP_RELEASED = '2026-12-06';
+const APP_VERSION = '1.0.6', APP_RELEASED = '2026-12-06';
 const CHANGELOG = [
+  ['1.0.6', '2026-12-06', 'ログインが切れていたら開いたときに自動で再接続（送信待ちを確実に保存）／記録のない端末が共有の勉強時間を上書きしない'],
   ['1.0.5', '2026-12-06', 'Googleログインを全環境でページ移動方式に統一（iPhoneで白紙になる不具合の修正）'],
   ['1.0.4', '2026-12-06', 'LINEから開いたときは自動でSafariに切り替え（アプリ内ブラウザはGoogleログイン不可）'],
   ['1.0.3', '2026-12-06', 'ホーム画面アプリでGoogleログインが白紙になる不具合を修正'],
@@ -123,17 +124,17 @@ const inApp = () => /\bLine\/|FBAN|FBAV|Instagram|MicroMessenger|KAKAOTALK/i.tes
 (() => { const q = new URLSearchParams(location.search);
   if (/\bLine\//i.test(navigator.userAgent) && !q.has('openExternalBrowser')) { q.set('openExternalBrowser', '1'); location.replace(location.pathname + '?' + q + location.hash); }
   else if (q.has('openExternalBrowser') && !inApp()) { q.delete('openExternalBrowser'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); } })();
-function signInRedirect(silent) {
+function signInRedirect(silent, none) {
   const state = Math.random().toString(36).slice(2); localStorage.setItem('jn_oauth_state', state);
   const q = new URLSearchParams({ client_id: CFG.CLIENT_ID, redirect_uri: APP_URL, response_type: 'token', scope: SCOPE, include_granted_scopes: 'true', state });
-  if (!silent) q.set('prompt', 'select_account');
+  if (none) q.set('prompt', 'none'); else if (!silent) q.set('prompt', 'select_account');
   location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + q;
 }
 function takeRedirectToken() {
   if (!location.hash.includes('access_token=') && !location.hash.includes('error=')) return;
   const h = new URLSearchParams(location.hash.slice(1)); history.replaceState(null, '', location.pathname + location.search);
   const ok = h.get('state') && h.get('state') === localStorage.getItem('jn_oauth_state'); localStorage.removeItem('jn_oauth_state');
-  if (!ok || h.get('error') || !h.get('access_token')) { setTimeout(() => toast('ログインできませんでした'), 500); return; }
+  if (!ok || h.get('error') || !h.get('access_token')) { setTimeout(() => toast(h.get('error') === 'interaction_required' || h.get('error') === 'login_required' ? '「再接続」を押してログインしてください' : 'ログインできませんでした'), 500); return; }
   st.token = h.get('access_token'); st.tokenExp = Date.now() + ((+h.get('expires_in') || 3600) - 60) * 1000;
   st.privOK = (h.get('scope') || '').split(' ').includes(SCOPE_PRIV);
   localStorage.setItem(LS.session, '1'); st.afterRedirect = true;
@@ -228,6 +229,7 @@ function shareRows() { // 本人が選んだ範囲だけを共有シートへ（
 }
 function pushShare() {
   if (st.demo || viewer()) return;
+  if (!myStudy().length && st.priv.share !== 'none') return; /* 記録のない端末（保護者の端末など）で本人の共有値を0に上書きしない */
   st.queue = st.queue.filter(o => o.type !== 'share'); save(LS.queue, st.queue);
   enqueue({ type: 'share', rows: shareRows(), target: '共有_勉強時間', summary: '共有する勉強時間を更新（' + ({ none: '共有しない', week: '週の合計', day: '日ごとの合計' })[st.priv.share] + '）' }, true);
 }
@@ -1139,5 +1141,12 @@ takeRedirectToken();
 render();
 checkUpdate();
 if (session() && st.tab !== "focus") tick();
-window.addEventListener('load', () => { if (st.afterRedirect) { st.afterRedirect = false; syncAll(); } if (!st.demo && localStorage.getItem(LS.session)) { const t = setInterval(() => { if (window.google?.accounts?.oauth2) { clearInterval(t); initAuth(); } }, 300); } });
+/* ログインが切れていたら、開いたときに自動で再接続（10分に1回まで。同意済みなら画面操作なしで戻る） */
+function autoReauth() {
+  if (st.demo || authed() || !localStorage.getItem(LS.session) || !navigator.onLine || inApp()) return;
+  const last = +localStorage.getItem('jn_autoauth') || 0; if (Date.now() - last < 600000) return;
+  localStorage.setItem('jn_autoauth', String(Date.now())); signInRedirect(true, true);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoReauth(); });
+window.addEventListener('load', () => { if (st.afterRedirect) { st.afterRedirect = false; syncAll(); } else setTimeout(autoReauth, 800); if (!st.demo && localStorage.getItem(LS.session)) { const t = setInterval(() => { if (window.google?.accounts?.oauth2) { clearInterval(t); initAuth(); } }, 300); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (st.tab === 'focus' || st.focusOn || session()) tick(); checkUpdate(); } });
