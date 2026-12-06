@@ -80,7 +80,7 @@ function buildPaperA() {
   const src = ss.getSheetByName('受験校リスト');
   const rows = src.getRange(6, 1, 200, 26).getValues();
   const prof = readProfile(ss);
-  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v6' + JSON.stringify(rows) + JSON.stringify(prof)));
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v7' + JSON.stringify(rows) + JSON.stringify(prof)));
   const props = PropertiesService.getDocumentProperties();
   let sh = ss.getSheetByName(PAPER_SHEET);
   if (sh && props.getProperty('paperHash') === hash) return; // 変更なし
@@ -106,7 +106,7 @@ function buildPaperA() {
 
   // ---- 上部 ----
   set(1, 1, (year - 1) + '年度　（A票）　受験予定カレンダー①'); M(1, 1, 2, LW);
-  set(3, 1, '最終更新 ' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm'));
+  set(3, 1, '最終更新 ' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm') + (rows.some(r => r[3] && (!r[20] || r[20] === '検討中')) ? '　薄紫の列＝候補（検討中）' : ''));
   set(1, G0, '《記入上の注意》★この受験予定カレンダーは下書き用です。受験大学・受験を検討している大学も全て記入してください。');
   set(2, G0, '★受験科目・受験日程、取得可能資格等に関しては、必ず受験大学のHP等でご自身で調べてご記入ください。');
   const IF = A.info || {}, IC = NC - 15; // 右上の記入欄（7項目：2組×4行）
@@ -225,6 +225,13 @@ function buildPaperA() {
   sh.setRowHeights(1, 4, 20); sh.setRowHeight(HR, 44); sh.setRowHeights(RU, 15, 27); sh.setRowHeights(RD, v.length - RD + 1, 18);
   sh.getRange(HR, G0 + 3, RJ + 2 - HR, 1).setBorder(null, null, null, true, null, null, black, MED);
   [R0, RS, RJ].forEach(r => sh.getRange(r, G0, 1, NC - G0 + 1).setBorder(true, null, null, null, null, null, black, MED));
+  // 候補（状態が空欄・検討中）の列は薄い紫地＋灰色文字で、決定と見分けられるようにする
+  const tentR = r => r && (!r[20] || r[20] === '検討中');
+  const tcols = [];
+  p.kyotsu.forEach((r, i) => { if (tentR(r)) tcols.push(C0 + i); });
+  p.slots.forEach((s, i) => { if (tentR(s.r)) tcols.push(D0 + i); });
+  p.extra.forEach((e, i) => { if (tentR(e.r)) tcols.push(X0 + i); });
+  tcols.forEach(c => sh.getRange(RU, c, RJ + 2 - RU, 1).setBackground('#ECEAF8').setFontColor('#6B6B8A'));
   safeFreeze(sh, HR, 0);
   props.setProperty('paperHash', hash);
 }
