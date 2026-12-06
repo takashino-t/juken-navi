@@ -29,7 +29,7 @@ function syncNow() {
 /* ---------------- A票（紙様式） ---------------- */
 // 塾の紙のA票と同じ並び：共テ利用10列＋1/24〜2/28（同じ日に複数あれば列を追加）＋3月以降2列、ランクは MI・M・0〜13・BF
 const RANKS = [['MI', 72.5], ['M', 70], ['0', 67.5], ['1', 65], ['2', 62.5], ['3', 60], ['4', 57.5], ['5', 55], ['6', 52.5], ['7', 50], ['8', 47.5], ['9', 45], ['10', 42.5], ['11', 40], ['12', 37.5], ['13', 35], ['BF', -1e9]];
-const SCALE = [[1, '', ''], [2, '90.0', '70'], [2, '80.0', '65'], [2, '70.0', '60'], [2, '60.0', '55'], [2, '50.0', '50'], [2, '40.0', '45'], [2, '30.0', '40'], [2, '(共通テスト得点率)', '(偏差値)']];
+const SCALE = [[1, '', ''], [2, '90.0', '70'], [2, '80.0', '65'], [2, '70.0', '60'], [2, '60.0', '55'], [2, '50.0', '50'], [2, '40.0', '45'], [2, '30.0', '40'], [2, '︵共通テスト得点率︶', '︵偏差値︶']];
 function rankScore(r) {
   const y = Number(r[24]); if (r[24] !== '' && !isNaN(y) && y) return y;
   if (r[12] !== '' && !isNaN(r[12]) && Number(r[12])) return Number(r[12]);
@@ -59,6 +59,24 @@ function enrichRow(r, ym) {
   const sj = ys.filter(function (y) { return y[4] === '試験科目・配点' || y[4] === '入試科目'; })[0];
   x.subj = sj ? String(sj[5]) : '';
   return x;
+}
+/** 試験科目・配点の文から「科目→配点」を取り出す（アプリと同じ規則） */
+function parseHaiten(t) {
+  t = String(t || ''); if (!t) return null;
+  const map = {}, tot = t.match(/計\s*(\d+)/);
+  const s = t.replace(/（[^（）]*）|\([^()]*\)/g, '');
+  if (/^共通テストのみ/.test(s)) { if (tot) map['共通テスト'] = +tot[1]; }
+  else s.split(/[・、，,＋+／\/：:]/).forEach(tok => { const m = tok.trim().match(/^(.+?)\s*(\d+)$/); if (!m || /から|各|計/.test(m[1])) return; const l = m[1].replace(/か/g, '/'); if (l.length <= 8 && map[l] == null) map[l] = +m[2]; });
+  if (tot) map[map['共通テスト'] != null && /2次|二次|個別/.test(s) ? '2次計' : '計'] = +tot[1];
+  return Object.keys(map).length ? map : null;
+}
+const H_ORDER = ['共通テスト', '英語', '国語', '数学', '数学/日本史', '数学/国語', '日本史', '地歴公民', '総合問題', '小論文'];
+function haitenLabels(list) {
+  const seen = []; list.forEach(h => h && Object.keys(h).forEach(k => { if (!/計$/.test(k) && seen.indexOf(k) < 0) seen.push(k); }));
+  const rk = k => { const i = H_ORDER.indexOf(k); return i < 0 ? 99 : i; };
+  const ls = seen.slice().sort((a, b) => rk(a) - rk(b) || seen.indexOf(a) - seen.indexOf(b)).slice(0, 10);
+  ['2次計', '計'].forEach(t => { if (list.some(h => h && h[t] != null)) ls.push(t); });
+  return ls;
 }
 function rankIndex(v) { if (v < 0) return -1; for (let i = 0; i < RANKS.length; i++) if (v >= RANKS[i][1]) return i; return RANKS.length - 1; }
 
@@ -105,7 +123,7 @@ function buildPaperA() {
   const ym = readYoko(ss);
   const rows = src.getRange(6, 1, 200, 26).getValues().map(function (r) { return r[3] ? enrichRow(r, ym) : r; });
   const prof = readProfile(ss);
-  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v8' + JSON.stringify(rows.map(function (r) { return r.concat([r.subj || '']); })) + JSON.stringify(prof)));
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v9' + JSON.stringify(rows.map(function (r) { return r.concat([r.subj || '']); })) + JSON.stringify(prof)));
   const props = PropertiesService.getDocumentProperties();
   let sh = ss.getSheetByName(PAPER_SHEET);
   if (sh && props.getProperty('paperHash') === hash) return; // 変更なし
@@ -198,7 +216,9 @@ function buildPaperA() {
   RANKS.forEach((rk, i) => set(R0 + i, G0 + 3, rk[0]));
   const HT = A.haiten || {}, HL = HT.labels || [], HC = HT.cells || {};
   set(RS, G0, VT('入試科目（配点）')); M(RS, G0, 12, 1);
-  for (let i = 0; i < 12; i++) { set(RS + i, G0 + 1, HL[i] || ''); M(RS + i, G0 + 1, 1, 3); }
+  const autoL = haitenLabels(rows.filter(r => r[3] && r[20] !== '辞退').map(r => parseHaiten(r.subj))), manualL = HL.some(h => h);
+  const LBL = []; for (let i = 0; i < 12; i++) LBL.push(manualL ? HL[i] || '' : autoL[i] || '');
+  for (let i = 0; i < 12; i++) { set(RS + i, G0 + 1, LBL[i]); M(RS + i, G0 + 1, 1, 3); }
   set(RJ, G0, '模試判定'); M(RJ, G0, 2, 1); set(RJ, G0 + 1, '全統共通テスト'); M(RJ, G0 + 1, 1, 3); set(RJ + 1, G0 + 1, '全統記述'); M(RJ + 1, G0 + 1, 1, 3);
   set(HR, C0, '共通テスト利用入試（私立大学）'); M(HR, C0, 1, K);
   p.slots.forEach((s, i) => { if (s.first) { set(HR, D0 + i, (s.d.getDate() === 1 ? (s.d.getMonth() + 1) + '/' : '') + s.d.getDate() + '\n' + wd[s.d.getDay()]); if (s.n > 1) M(HR, D0 + i, 1, s.n); } });
@@ -212,8 +232,8 @@ function buildPaperA() {
       if (r[15] !== '' && r[15] != null) { if (ri < RANKS.length - 1) set(R0 + ri + 1, c, '(' + r[15] + ')'); else set(R0 + ri, c, v[R0 + ri - 1][c - 1] + '(' + r[15] + ')'); }
     }
     const hc = HC[[r[3], r[4], r[5], r[6]].join('|')] || [];
-    if (hc.some(function (h) { return h; })) { for (let i = 0; i < 12; i++) if (hc[i]) set(RS + i, c, hc[i]); }
-    else if (r.subj) { set(RS, c, VT(r.subj)); M(RS, c, 12, 1); autoSubj.push(c); }
+    const hz = parseHaiten(r.subj);
+    for (let i = 0; i < 12; i++) { if (hc[i] !== '' && hc[i] != null) set(RS + i, c, hc[i]); else if (hz && LBL[i] && hz[LBL[i]] != null) set(RS + i, c, hz[LBL[i]]); }
     set(r[1] === '共テ利用' ? RJ : RJ + 1, c, r[14] || '');
   };
   p.kyotsu.forEach((r, i) => fill(C0 + i, r));
@@ -243,7 +263,6 @@ function buildPaperA() {
   sh.getRange(R0 + RANKS.length - 2, G0 + 1, 2, 2).setVerticalText(true).setFontSize(7);
   sh.getRange(RS, G0, 12, 1).setVerticalText(true); sh.getRange(RJ, G0, 2, 1).setVerticalText(true);
   sh.getRange(HR, C0).setFontWeight('bold');
-  autoSubj.forEach(c => sh.getRange(RS, c, 12, 1).setVerticalText(true).setVerticalAlignment('top').setFontSize(8));
   sh.getRange(RU, C0, 15, NC - C0 + 1).setVerticalText(true).setVerticalAlignment('top');
   sh.getRange(R0, C0, RANKS.length, NC - C0 + 1).setFontSize(10);
   FR.forEach(([r, h]) => sh.getRange(r, C0, h, NC - C0 + 1).mergeVertically());
