@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.6', APP_RELEASED = '2026-12-06';
+const APP_VERSION = '1.0.8', APP_RELEASED = '2026-12-06';
 const CHANGELOG = [
+  ['1.0.8', '2026-12-06', 'iPhoneでも塾提出A票を紙の様式どおりに表示（画面幅に縮小・ピンチで拡大）／要項比較で選んだ学部・方式をまとめて候補に追加'],
   ['1.0.6', '2026-12-06', 'ログインが切れていたら開いたときに自動で再接続（送信待ちを確実に保存）／記録のない端末が共有の勉強時間を上書きしない'],
   ['1.0.5', '2026-12-06', 'Googleログインを全環境でページ移動方式に統一（iPhoneで白紙になる不具合の修正）'],
   ['1.0.4', '2026-12-06', 'LINEから開いたときは自動でSafariに切り替え（アプリ内ブラウザはGoogleログイン不可）'],
@@ -749,19 +750,15 @@ function renderCal() {
     const days = [...new Set(ev.filter(e => e.d >= t0).map(e => +e.d))].sort((x, y) => x - y);
     let prevM = -1;
     body = days.length ? `<section class="card daylist">${days.map(v => { const d = new Date(v), first = d.getMonth() !== prevM; prevM = d.getMonth(); return dayRow(d, ev, t0, first); }).join('')}</section>` : empty;
-  } else if (window.matchMedia('(min-width:768px)').matches) {
-    body = paperA();
   } else {
-    const cols = schoolsAll().filter(o => o.x[20] !== '辞退' && serialToDate(o.x[2])).map(o => ({ x: o.x, d: serialToDate(o.x[2]) })).sort((a, b) => a.d - b.d);
-    const tc = c => isTent(c.x) ? ' class="tentc"' : '';
-    body = cols.length ? `<section class="card"><div class="tbl"><table class="ahyo"><tr><th>試験日</th>${cols.map(c => `<th${tc(c)}>${md(c.d)}</th>`).join('')}</tr>
-      <tr><th>大学</th>${cols.map(c => `<td${tc(c)}>${esc(c.x[3])}</td>`).join('')}</tr><tr><th>学部</th>${cols.map(c => `<td${tc(c)}>${esc(c.x[4] || '')}</td>`).join('')}</tr>
-      <tr><th>学科</th>${cols.map(c => `<td${tc(c)}>${esc(c.x[5] || '')}</td>`).join('')}</tr><tr><th>方式</th>${cols.map(c => `<td${tc(c)}>${c.x[1] === '共テ利用' ? '○' : '●'} ${esc(c.x[6] || '')}</td>`).join('')}</tr>
-      <tr><th>あと</th>${cols.map(c => `<td${tc(c)}>${limTag(c.d)}</td>`).join('')}</tr></table></div>
-      <p class="muted"><a href="https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit" target="_blank" rel="noopener">印刷用（A票・紙様式）</a></p></section>` : empty;
+    body = `<div class="apscroll">${paperA()}</div>`; /* iPhoneでも紙のA票様式そのものを表示（横スクロール・ピンチで拡大） */
   }
   $('#view').innerHTML = seg + body;
+  fitA();
 }
+/* 狭い画面では紙のA票全体を画面幅に縮小して表示（ピンチで拡大できる） */
+function fitA() { const w = $('.apscroll'), a = w && w.querySelector('.apaper'); if (!a) return; a.style.zoom = ''; if (innerWidth >= 768) return; a.style.zoom = Math.min(1, w.clientWidth / 1180); }
+addEventListener('resize', () => { if (st.tab === 'cal' && calView === 'ahyo') fitA(); });
 let planView = 'list';
 function renderPlan() {
   header(TAB_TITLE.plan, examCount());
@@ -811,7 +808,7 @@ function renderPlan() {
   const flt = localStorage.getItem('jn_cflt') || 'field';
   const shown = cols.filter(c => flt === 'all' || (flt === 'field' ? c.field : c.subj));
   const univs = [...new Set(shown.map(c => c.univ))];
-  const picker = `<section class="card"><h2>比べる学部・方式を選ぶ <small>${sel.length}件選択中</small></h2><div class="seg">${[['field', '志望系統'], ['subj', '科目で受験可'], ['all', 'すべて']].map(([k, l]) => `<button class="${flt === k ? 'on' : ''}" onclick="localStorage.setItem('jn_cflt','${k}');render()">${l}</button>`).join('')}</div>${!univs.length ? `<p class="muted">${flt === 'subj' ? '科目の判定データがある学部・方式から探します。まだ判定データがありません。' : '該当する学部・方式がありません。'}</p>` : ''}${univs.map(u => `<p style="margin:10px 0 6px;font-weight:600">${esc(u)}</p><div class="chips">${shown.filter(c => c.univ === u).map(c => `<button type="button" class="chip ${sel.includes(c.k) ? 'on' : ''}" data-ck="${esc(c.k)}">${esc(c.fac)}${c.way ? '・' + esc(c.way) : ''}${c.subj && !c.field ? ' <span class="badge find">科目で受験可</span>' : ''}</button>`).join('')}</div>`).join('')}${sel.length ? '<button type="button" class="plain" id="cmpClear">選択をすべて外す</button>' : ''}</section>`;
+  const picker = `<section class="card"><h2>比べる学部・方式を選ぶ <small>${sel.length}件選択中</small></h2><div class="seg">${[['field', '志望系統'], ['subj', '科目で受験可'], ['all', 'すべて']].map(([k, l]) => `<button class="${flt === k ? 'on' : ''}" onclick="localStorage.setItem('jn_cflt','${k}');render()">${l}</button>`).join('')}</div>${!univs.length ? `<p class="muted">${flt === 'subj' ? '科目の判定データがある学部・方式から探します。まだ判定データがありません。' : '該当する学部・方式がありません。'}</p>` : ''}${univs.map(u => `<p style="margin:10px 0 6px;font-weight:600">${esc(u)}</p><div class="chips">${shown.filter(c => c.univ === u).map(c => `<button type="button" class="chip ${sel.includes(c.k) ? 'on' : ''}" data-ck="${esc(c.k)}">${esc(c.fac)}${c.way ? '・' + esc(c.way) : ''}${c.subj && !c.field ? ' <span class="badge find">科目で受験可</span>' : ''}</button>`).join('')}</div>`).join('')}${sel.length ? `${bulkN(sel) ? `<button type="button" class="ghost" style="margin-top:10px" onclick="bulkAdd()">${viewer() ? '選んだ' + bulkN(sel) + '件を試しに置く' : '選んだ' + bulkN(sel) + '件を候補に追加'}</button> ` : ''}<button type="button" class="plain" id="cmpClear">選択をすべて外す</button>` : ''}</section>`;
   const pageLink = (r) => { const n = String(r.page || '').match(/\d+/); const base = r.pdf || r.url; return r.page ? `<a href="${esc(base)}${r.pdf && n ? '#page=' + n[0] : ''}" target="_blank" rel="noopener">p.${esc(r.page)}</a>` : ''; };
   const cell = (c, it) => y.filter(r => kOf(r) === c.k && r.item === it).map(r => {
     const old = r.year && !String(r.year).includes(CFG.TARGET_YEAR);
@@ -851,6 +848,15 @@ function sendSuggest() {
   const [univ, fac, dep, way] = st.sugKey.split('｜'), memo = $('#sugMemo').value.trim();
   enqueue({ type: 'suggest', p: { univ, fac: fac || '', dep: dep || '', way: way || '', why: '【保護者から】' + (memo || '要項比較から提案') }, target: 'Claude提案', summary: `保護者から ${univ} ${fac || ''} ${way || ''} を提案` });
   st.sugKey = null; render(); toast('本人に提案しました');
+}
+/* 要項比較で選んだ学部・方式を、まとめて「候補（検討中）」で受験校リストへ（保護者モードは端末内の試し置き） */
+function bulkTargets(sel) { return sel.filter(k => !st.data.schools.some(o => skey(o.x) === k) && !(viewer() && trialList().some(t => t.k === k))); }
+function bulkN(sel) { return bulkTargets(sel).length; }
+function bulkAdd() {
+  const ks = bulkTargets(load('jn_cmp', [])); if (!ks.length) return;
+  const tst = toast; toast = () => {};
+  try { ks.forEach(k => { st.regKey = k; st.regDraft = { state: '検討中', pos: '' }; viewer() ? trialAdd() : addSchool(); }); } finally { toast = tst; st.regDraft = null; }
+  render(); toast(viewer() ? `${ks.length}件を試しに置きました（この端末だけ）` : `${ks.length}件を候補で追加しました。カレンダーとA票に点線で表示されます`);
 }
 function addSchool() {
   const [univ, fac, dep, way] = st.regKey.split('｜'), y = st.data.yoko.filter(r => [r.univ, r.fac, r.dep, r.way].join('｜') === st.regKey);
