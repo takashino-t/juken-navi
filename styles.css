@@ -267,3 +267,4 @@ details.adv summary::-webkit-details-marker{display:none}
 .ap-inl{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:2px 16px;font-size:11px}.ap-inl small{color:var(--sub);font-size:9px;margin-right:4px}
 @media (max-width:1099px){.ap-top{display:flex}}
 .ap-top .ap-info{grid-template-columns:repeat(4,minmax(0,1fr))}@media (max-width:700px){.ap-top .ap-info{grid-template-columns:1fr 1fr}}
+a.btn{display:inline-block;text-decoration:none;margin:0 8px 8px 0}
