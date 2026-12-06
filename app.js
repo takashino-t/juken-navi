@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.1', APP_RELEASED = '2026-12-06';
+const APP_VERSION = '1.0.2', APP_RELEASED = '2026-12-06';
 const CHANGELOG = [
+  ['1.0.2', '2026-12-06', 'A票の上部を1行に圧縮（記入欄は「編集」時のみ表示）'],
   ['1.0.1', '2026-12-06', '保護者モードに「試しに置く」（保護者の端末だけ・本人のデータは変えない）／設定に「アドバイスの確認」（根拠を見て表示・非表示）／保護者のTodayにアドバイス'],
   ['1.0.0', '2026-12-06', '設定（歯車）と版表示・更新のお知らせ／要項比較から受験校に追加／勉強時間は本人だけの保存領域へ（共有範囲を選択）／模試タイマーを自由に登録／集中音に雨・焚き火・波・風・川／目標時間タイマーと集中モード／タブ名を英語に／保護者モード（深緑・本人に提案）／要項比較を志望系統・科目で絞り込み'],
   ['0.9', '2026-12-06', 'A票：同じ日の試験は列を追加・左欄などを編集入力']];
@@ -646,9 +647,12 @@ function paperA() {
   <div class="ap-c">《模試成績》</div><table class="ap-blank ap-ms">${moshi('全統共通テスト模試', 'k')}${moshi('全統記述模試', 'w', 1)}</table></div>
   <div class="ap-sec ap-chk"><div class="ap-c c">《提出前に必ずご確認下さい》</div><div class="ap-box"><p>“${Y}年度大学募集要項”にて、保護者様・生徒様の目で必ず直接ご確認の上、受験校をお選びください。確認し次第、下記の□に“チェックを入れ”、期日までにご提出ください。</p>${A_CHECK.map((t, i) => `<label class="ck"><input type="checkbox" data-a="chk.${i}" ${CK[i] ? 'checked' : ''} ${aEdit ? '' : 'disabled'}> ${t}</label>`).join('')}<p>上記項目を含め、全大学募集要項で全出願において確認いたしました。</p><div class="sg">生徒様署名</div><div class="sg">保護者様署名</div></div></div></div>`;
   const IF = A.info || {};
-  const top = `<div class="ap-top"><div class="ap-tl"><div class="ap-yr"><b>${Y - 1}年度</b></div><div>（A票）</div><div class="ap-title">受験予定カレンダー①</div></div>
-  <div class="ap-note">《記入上の注意》<br>★この受験予定カレンダーは下書き用です。<br>　受験大学・受験を検討している大学も全て記入してください。<br>★受験科目・受験日程、取得可能資格等に関しては、<br>　必ず受験大学のHP等でご自身で調べてご記入ください。</div>
-  <div class="ap-tr"><div class="ap-due"><span class="ap-act">${aEdit ? `<button class="ghost sm" onclick="aCancel()">取消</button><button class="sm" onclick="aSave()">保存</button>` : `<button class="ghost sm" onclick="aEdit=true;render()">編集</button>`}</span>提出締切日：　12月　15日</div><div class="ap-info">${A_INFO.map(([k, n]) => `<label><small>${n}</small>${aEdit ? `<input class="ai" data-a="info.${k}" value="${esc(IF[k] || '')}">` : `<b>${esc(IF[k] || '')}</b>`}</label>`).join('')}</div></div></div>`;
+  const btns = aEdit ? `<button class="ghost sm" onclick="aCancel()">取消</button><button class="sm" onclick="aSave()">保存</button>` : `<button class="ghost sm" onclick="aEdit=true;render()">編集</button>`;
+  const filled = A_INFO.filter(([k]) => IF[k]);
+  const top = `<div class="ap-top${aEdit ? ' ed' : ''}"><div class="ap-tl"><b class="ap-yr">${Y - 1}年度</b><span>（A票）</span><b class="ap-title">受験予定カレンダー①</b></div>
+  <div class="ap-note">★下書き用。受験を検討している大学も全て記入　★科目・日程・資格は必ず各大学HP等で確認</div>
+  <div class="ap-due"><span class="ap-act">${btns}</span>提出締切日：12月15日</div>
+  ${aEdit ? `<div class="ap-info">${A_INFO.map(([k, n]) => `<label><small>${n}</small><input class="ai" data-a="info.${k}" value="${esc(IF[k] || '')}"></label>`).join('')}</div>` : filled.length ? `<div class="ap-inl">${filled.map(([k, n]) => `<span><small>${n}</small>${esc(IF[k])}</span>`).join('')}</div>` : ''}</div>`;
   const N = cols.length;
   return `<section class="card apaper${aEdit ? ' editing' : ''}">${top}<div class="ap-body">${left}
   <div class="ap-grid"><table class="ap-t" style="--n:${N}"><colgroup><col style="width:20px"><col style="width:30px"><col style="width:24px"><col style="width:26px">${'<col>'.repeat(N)}</colgroup>
