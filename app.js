@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.9', APP_RELEASED = '2026-12-06';
+const APP_VERSION = '1.0.10', APP_RELEASED = '2026-12-06';
 const CHANGELOG = [
+  ['1.0.10', '2026-12-06', 'A票：縦書きの括弧・長音を縦書き用に／難易度と入試科目を要項データ（河合塾の予想ボーダー・試験科目）から自動記入'],
   ['1.0.9', '2026-12-06', '保護者モードからも要項比較の学部・方式を「候補」として受験校リストに登録できるように（決定は本人だけ）'],
   ['1.0.8', '2026-12-06', 'iPhoneでも塾提出A票を紙の様式どおりに表示（画面幅に縮小・ピンチで拡大）／要項比較で選んだ学部・方式をまとめて候補に追加'],
   ['1.0.6', '2026-12-06', 'ログインが切れていたら開いたときに自動で再接続（送信待ちを確実に保存）／記録のない端末が共有の勉強時間を上書きしない'],
@@ -636,6 +637,22 @@ function placeA() {
   return { kyotsu, days, extra };
 }
 let aEdit = false;
+/* 縦書きで崩れる記号を縦書き用の字形に置き換える（括弧・長音など） */
+const VMAP = { '（': '︵', '）': '︶', '(': '︵', ')': '︶', '「': '﹁', '」': '﹂', '【': '︻', '】': '︼', '［': '﹇', '］': '﹈', '[': '﹇', ']': '﹈', 'ー': '丨', '－': '丨', '-': '丨', '―': '丨', '〜': '≀', '～': '≀', '~': '≀', '：': '︰', ':': '︰', '、': '︑', '。': '︒' };
+const vtext = s => String(s ?? '').replace(/[（）()「」【】［］\[\]ー－\-―〜～~：:、。]/g, ch => VMAP[ch] || ch);
+/* 受験校の行に対応する要項データ（大学｜学部｜学科｜方式が一致するもの） */
+const yokoOf = x => { const k = [x[3], x[4], x[5], x[6]].map(v => v || '').join('｜'); return (st.data.yoko || []).filter(r => [r.univ, r.fac, r.dep, r.way].map(v => v || '').join('｜') === k); };
+const avgNum = t => { const n = String(t).match(/\d+(?:\.\d+)?/g); return n ? n.slice(0, 2).reduce((a, b) => a + +b, 0) / Math.min(2, n.length) : NaN; };
+/* 難易度：受験校リストの偏差値・得点率が空なら、要項データ（河合塾の予想ボーダー）から補う */
+function diffOf(x) {
+  const has = v => v !== '' && v != null && !isNaN(+v) && +v;
+  if (has(x[12])) return { dev: +x[12] }; if (has(x[13])) return { rate: +x[13] };
+  const txt = yokoOf(x).map(r => (r.item || '') + ' ' + (r.val || '') + ' ' + (r.note || '')).join(' ');
+  const d = txt.match(/ボーダー偏差値\s*([\d.]+(?:\s*[〜～~]\s*[\d.]+)?)/), r = txt.match(/ボーダー得点率\s*([\d.]+(?:\s*[〜～~]\s*[\d.]+)?)\s*%?/);
+  return d ? { dev: avgNum(d[1]), auto: true } : r ? { rate: avgNum(r[1]), auto: true } : {};
+}
+/* 入試科目（配点）：要項データの「試験科目・配点」 */
+const subjOf = x => { const r = yokoOf(x).find(r => r.item === '試験科目・配点' || r.item === '入試科目'); return r ? String(r.val || '') : ''; };
 function paperA() {
   const p = placeA(), K = Math.max(10, p.kyotsu.length), E = Math.max(2, p.extra.length), Y = +CFG.TARGET_YEAR, A = aLoad();
   const dd = v => { const d = serialToDate(v); return d ? `${d.getMonth() + 1}/${d.getDate()}` : ''; };
@@ -649,10 +666,10 @@ function paperA() {
     if (c.kind === 'd') return c.first ? `<th class="dh${dcls(c.d)}"${c.n > 1 ? ` colspan="${c.n}"` : ''}>${c.d.getDate() === 1 ? `<i>${c.d.getMonth() + 1}/</i>` : ''}${c.d.getDate()}<br><small>${wd[c.d.getDay()]}</small></th>` : '';
     return `<th class="dh${c.d ? dcls(c.d) : ''}"><i>${c.d ? c.d.getMonth() + 1 : 3}/</i>${c.d ? `${c.d.getDate()}<br><small>${wd[c.d.getDay()]}</small>` : ''}</th>`;
   }).join('');
-  const vt = s => `<span class="vt">${esc(s || '')}</span>`;
+  const vt = s => `<span class="vt">${esc(vtext(s || ''))}</span>`;
   const tds = f => cols.map(c => `<td class="${cc(c)}">${c.x ? f(c) : ''}</td>`).join('');
   const row = (label, f, cls = '', lc = '') => `<tr class="${cls}"><th class="rl ${lc}" colspan="4">${label}</th>${tds(f)}</tr>`;
-  const score = x => { const v = x[12] !== '' && x[12] != null && +x[12] ? +x[12] : x[13] !== '' && x[13] != null && +x[13] ? (+x[13] + 50) / 2 : NaN; return isNaN(v) ? -1 : RANKS_A.findIndex(r => v >= r[1]); };
+  const score = x => { const f = diffOf(x), v = f.dev ? f.dev : f.rate ? (f.rate + 50) / 2 : NaN; return isNaN(v) ? -1 : RANKS_A.findIndex(r => v >= r[1]); };
   const R = RANKS_A.length;
   const rcell = (c, ri) => {
     const s = score(c.x); if (s < 0) return '';
@@ -661,17 +678,17 @@ function paperA() {
     return ri === s + 1 && o ? `<small class="ord">${o}</small>` : '';
   };
   let sc = 0; const scaleAt = {}; A_SCALE.forEach(a => { scaleAt[sc] = a; sc += a[0]; });
-  const rankRows = RANKS_A.map(([r], ri) => `<tr class="rk">${ri === 0 ? `<th class="rk0" rowspan="${R}"><span class="vt">↓難易度（ランク）・得点率↑</span></th>` : ''}${scaleAt[ri] ? `<th class="sc" rowspan="${scaleAt[ri][0]}">${scaleAt[ri][1]}</th><th class="sc" rowspan="${scaleAt[ri][0]}">${scaleAt[ri][2]}</th>` : ''}<th class="rn">${r}</th>${tds(c => rcell(c, ri))}</tr>`).join('');
+  const rankRows = RANKS_A.map(([r], ri) => `<tr class="rk">${ri === 0 ? `<th class="rk0" rowspan="${R}"><span class="vt">${vtext('↓難易度（ランク）・得点率↑')}</span></th>` : ''}${scaleAt[ri] ? `<th class="sc" rowspan="${scaleAt[ri][0]}">${scaleAt[ri][1]}</th><th class="sc" rowspan="${scaleAt[ri][0]}">${scaleAt[ri][2]}</th>` : ''}<th class="rn">${r}</th>${tds(c => rcell(c, ri))}</tr>`).join('');
   // 入力欄（編集モードで入力、それ以外は表示）
   const inp = (path, v, cls = '') => aEdit ? `<input class="ai ${cls}" data-a="${path}" value="${esc(v ?? '')}">` : esc(v ?? '');
   const H = A.haiten || {}, HL = H.labels || [], HC = H.cells || {};
-  const subjRows = [...Array(12)].map((_, i) => `<tr class="sj">${i === 0 ? `<th class="rk0" rowspan="12"><span class="vt">入試科目（配点）</span></th>` : ''}<th class="sjn" colspan="3">${inp(`haiten.labels.${i}`, HL[i])}</th>${tds(c => inp(`haiten.cells.${aKey(c.x)}.${i}`, (HC[aKey(c.x)] || [])[i], 'n'))}</tr>`).join('');
+  const subjRows = [...Array(12)].map((_, i) => `<tr class="sj">${i === 0 ? `<th class="rk0" rowspan="12"><span class="vt">${vtext('入試科目（配点）')}</span></th>` : ''}<th class="sjn" colspan="3">${inp(`haiten.labels.${i}`, HL[i])}</th>${cols.map(c => { const ax = c.x && !aEdit && !(HC[aKey(c.x)] || []).some(v => v !== '' && v != null) ? subjOf(c.x) : ''; if (ax) return i === 0 ? `<td class="${cc(c)} sja" rowspan="12"><span class="vt">${esc(vtext(ax))}</span></td>` : ''; return `<td class="${cc(c)}">${c.x ? inp(`haiten.cells.${aKey(c.x)}.${i}`, (HC[aKey(c.x)] || [])[i], 'n') : ''}</td>`; }).join('')}</tr>`).join('');
   const judge = ['全統共通テスト', '全統記述'].map((t, i) => `<tr class="jd">${i === 0 ? `<th class="rk0" rowspan="2"><span class="vt">模試判定</span></th>` : ''}<th class="sjn" colspan="3">${t}</th>${tds(c => (c.x[1] === '共テ利用') === (i === 0) ? esc(c.x[14] || '') : '')}</tr>`).join('');
   // 学習科目：登録内容から自動で○、編集モードでタップして変更
   const prof = st.data.profile, kt = (prof.共テ科目 || '').split('、'), jk = (prof.受講科目 || '').split('、'), SO = A.subj || {};
   const on = (s, t) => { const o = SO[s[0]]; return o && o[t] != null ? !!o[t] : (t === 'k' ? s[1] : s[2]).some(v => (t === 'k' ? kt : jk).includes(v)); };
   const sc1 = (s, t) => t === 'k' && s[3] ? '<td class="bk"></td>' : `<td${aEdit ? ` class="tg" onclick="aToggle('${s[0]}','${t}',${on(s, t) ? 0 : 1})"` : ''}>${on(s, t) ? '○' : ''}</td>`;
-  const stbl = groups => { const all = groups.flatMap(g => g[1]); return `<table class="ap-subj"><tr><th class="lb">教科</th>${groups.map(([g, l]) => `<th colspan="${l.length}">${g}</th>`).join('')}</tr><tr class="nm"><th class="lb"><span class="vt">科目</span></th>${all.map(s => `<td><span class="vt">${s[0]}</span></td>`).join('')}</tr><tr><th class="lb">共テ</th>${all.map(s => sc1(s, 'k')).join('')}</tr><tr><th class="lb">2次</th>${all.map(s => sc1(s, 'j')).join('')}</tr></table>`; };
+  const stbl = groups => { const all = groups.flatMap(g => g[1]); return `<table class="ap-subj"><tr><th class="lb">教科</th>${groups.map(([g, l]) => `<th colspan="${l.length}">${g}</th>`).join('')}</tr><tr class="nm"><th class="lb"><span class="vt">科目</span></th>${all.map(s => `<td><span class="vt">${vtext(s[0])}</span></td>`).join('')}</tr><tr><th class="lb">共テ</th>${all.map(s => sc1(s, 'k')).join('')}</tr><tr><th class="lb">2次</th>${all.map(s => sc1(s, 'j')).join('')}</tr></table>`; };
   const EK = A.eiken || [], M = A.moshi || {};
   const moshi = (t, k, blk) => { const m = M[k] || {}; return `<tr><th colspan="3">${t}</th><th colspan="2">総合1</th><th colspan="2">総合2</th><th>得点率</th></tr><tr><td colspan="3">${inp(`moshi.${k}.kai`, m.kai)}</td><td colspan="2">${inp(`moshi.${k}.s1`, m.s1)}</td><td colspan="2">${inp(`moshi.${k}.s2`, m.s2)}</td><td${blk ? ' class="bk"' : ''}>${blk ? '' : inp(`moshi.${k}.rate`, m.rate)}</td></tr><tr><th>科目</th>${[...Array(7)].map((_, i) => `<td>${inp(`moshi.${k}.subj.${i}`, (m.subj || ['英語'])[i] ?? (i ? '' : '英語'))}</td>`).join('')}</tr><tr><th>偏差値</th>${[...Array(7)].map((_, i) => `<td>${inp(`moshi.${k}.dev.${i}`, (m.dev || [])[i])}</td>`).join('')}</tr>`; };
   const CK = A.chk || [];
@@ -838,7 +855,7 @@ function renderPlan() {
   const cl = $('#cmpClear'); if (cl) cl.onclick = () => { save('jn_cmp', []); render(); };
 }
 function yDate(v, last) { // 要項の日付表記（2027-02-14／2/14／2月14日 など）→ 'YYYY-MM-DD'。期間は最後の日
-  const t = String(v || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248)), all = [];
+  const t = String(v || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248)).replace(/(\d)\s+(?=[年月日\/])|([年月\/])\s+(?=\d)/g, '$1$2'), all = [];
   t.replace(/(?:(\d{4})[\/\-.年])?(\d{1,2})[\/月](\d{1,2})日?/g, (m, y, mo, d) => { all.push([y, +mo, +d]); return m; });
   if (!all.length) return '';
   const [y, mo, d] = last ? all[all.length - 1] : all[0]; if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
