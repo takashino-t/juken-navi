@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.12', APP_RELEASED = '2026-12-07';
+const APP_VERSION = '1.0.13', APP_RELEASED = '2026-12-07';
 const CHANGELOG = [
+  ['1.0.13', '2026-12-07', '要項比較：受験校リストの候補・決定は常に選択中として表示（候補／決定の印つき）。候補をタップすると「候補から外す」'],
   ['1.0.12', '2026-12-07', 'A票：入試科目を「左に科目名・各大学に配点」に／得点率・偏差値の括弧を縦書き用に／横スクロールで項目列を固定。カレンダー：種類ごとに色分け（試験=青・太字、出願開始=黒、出願締切=赤、合格発表=緑、手続締切=オレンジ、候補も同じ色の点線）。設定：登録日・更新日を日付で表示。試験の「仮／決」ボタンで、決定した場合の全体を端末内で試せるように'],
   ['1.0.11', '2026-12-06', 'シートを読み込めていないときに空の画面を出さず、原因と「ログインし直す」ボタンを表示'],
   ['1.0.10', '2026-12-06', 'A票：縦書きの括弧・長音を縦書き用に／難易度と入試科目を要項データ（河合塾の予想ボーダー・試験科目）から自動記入'],
@@ -878,7 +879,9 @@ function renderPlan() {
   const kOf = r => [r.univ, r.fac, r.dep, r.way].join('｜');
   const cols = []; const seen = new Map();
   y.forEach(r => { const k = kOf(r); if (!seen.has(k)) { seen.set(k, { k, univ: r.univ, fac: r.fac, dep: r.dep, way: r.way, pdf: r.pdf, url: r.url, doc: r.doc, year: r.year, states: new Set() }); cols.push(seen.get(k)); } seen.get(k).states.add(r.state || '未照合'); });
-  let sel = load('jn_cmp', []).filter(k => seen.has(k));
+  /* 受験校リストに入っている学部・方式（候補・決定）は、常に「選択中」として扱う */
+  const live = st.data.schools.filter(o => o.x[20] !== '辞退'), regK = live.map(o => skey(o.x)).filter(k => seen.has(k));
+  let sel = [...new Set(regK.concat(load('jn_cmp', []).filter(k => seen.has(k))))];
   const ORDER = ['出願期間', '試験日', '合格発表日', '入学手続締切日', '入学検定料', '試験科目・配点', '第1段階選抜'];
   const items = [...new Set(y.map(r => r.item))].filter(it => it !== '必要科目（判定用）').sort((a, b) => ((ORDER.indexOf(a) + 1) || 99) - ((ORDER.indexOf(b) + 1) || 99));
   const JUDGE = '必要科目（判定用）', FIELD_RE = { '法': /法/, '経済': /経済/, '商・経営': /商|経営/, '文': /文/, '社会': /社会/, '国際・外国語': /国際|外国語|グローバル/, '総合政策・情報': /政策|情報/, '教育': /教育/ };
@@ -890,9 +893,9 @@ function renderPlan() {
     c.subj = j ? String(j.val).split('、').every(g => g.split('｜').some(a => a.split('＋').every(t => mySubj.has(t.trim())))) : null;
   });
   const flt = localStorage.getItem('jn_cflt') || 'field';
-  const shown = cols.filter(c => flt === 'all' || (flt === 'field' ? c.field : c.subj));
+  const shown = cols.filter(c => regK.includes(c.k) || flt === 'all' || (flt === 'field' ? c.field : c.subj));
   const univs = [...new Set(shown.map(c => c.univ))];
-  const picker = `<section class="card"><h2>比べる学部・方式を選ぶ <small>${sel.length}件選択中</small></h2><div class="seg">${[['field', '志望系統'], ['subj', '科目で受験可'], ['all', 'すべて']].map(([k, l]) => `<button class="${flt === k ? 'on' : ''}" onclick="localStorage.setItem('jn_cflt','${k}');render()">${l}</button>`).join('')}</div>${!univs.length ? `<p class="muted">${flt === 'subj' ? '科目の判定データがある学部・方式から探します。まだ判定データがありません。' : '該当する学部・方式がありません。'}</p>` : ''}${univs.map(u => `<p style="margin:10px 0 6px;font-weight:600">${esc(u)}</p><div class="chips">${shown.filter(c => c.univ === u).map(c => `<button type="button" class="chip ${sel.includes(c.k) ? 'on' : ''}" data-ck="${esc(c.k)}">${esc(c.fac)}${c.way ? '・' + esc(c.way) : ''}${c.subj && !c.field ? ' <span class="badge find">科目で受験可</span>' : ''}</button>`).join('')}</div>`).join('')}${sel.length ? `${bulkN(sel) ? `<button type="button" class="ghost" style="margin-top:10px" onclick="bulkAdd()">選んだ${bulkN(sel)}件を候補に追加</button> ` : ''}<button type="button" class="plain" id="cmpClear">選択をすべて外す</button>` : ''}</section>`;
+  const picker = `<section class="card"><h2>比べる学部・方式を選ぶ <small>${sel.length}件選択中</small></h2><div class="seg">${[['field', '志望系統'], ['subj', '科目で受験可'], ['all', 'すべて']].map(([k, l]) => `<button class="${flt === k ? 'on' : ''}" onclick="localStorage.setItem('jn_cflt','${k}');render()">${l}</button>`).join('')}</div>${!univs.length ? `<p class="muted">${flt === 'subj' ? '科目の判定データがある学部・方式から探します。まだ判定データがありません。' : '該当する学部・方式がありません。'}</p>` : ''}${univs.map(u => `<p style="margin:10px 0 6px;font-weight:600">${esc(u)}</p><div class="chips">${shown.filter(c => c.univ === u).map(c => { const o = live.find(o => skey(o.x) === c.k), lab = o ? (realTent(o.x) ? '候補' : '決定') : sel.includes(c.k) ? '未追加' : ''; return `<button type="button" class="chip ${sel.includes(c.k) ? 'on' : ''} ${o ? 'reg' : ''}" data-ck="${esc(c.k)}">${esc(c.fac)}${c.way ? '・' + esc(c.way) : ''}${lab ? ` <span class="cst">${lab}</span>` : ''}${c.subj && !c.field ? ' <span class="badge find">科目で受験可</span>' : ''}</button>`; }).join('')}</div>`).join('')}${sel.length ? `${bulkN(sel) ? `<button type="button" class="ghost" style="margin-top:10px" onclick="bulkAdd()">選んだ${bulkN(sel)}件を候補に追加</button> ` : ''}${sel.length > regK.length ? '<button type="button" class="plain" id="cmpClear">未追加の選択を外す</button>' : ''}` : ''}</section>`;
   const pageLink = (r) => { const n = String(r.page || '').match(/\d+/); const base = r.pdf || r.url; return r.page ? `<a href="${esc(base)}${r.pdf && n ? '#page=' + n[0] : ''}" target="_blank" rel="noopener">p.${esc(r.page)}</a>` : ''; };
   const cell = (c, it) => y.filter(r => kOf(r) === c.k && r.item === it).map(r => {
     const old = r.year && !String(r.year).includes(CFG.TARGET_YEAR);
@@ -914,11 +917,18 @@ function renderPlan() {
     <label for="sugMemo">本人へのひとこと（任意）</label><input id="sugMemo" placeholder="例）日本史で受けられるので一度見てみて">
     <p class="muted">本人の「Explore」に「保護者から」として届きます。追加するかどうかは本人が決めます。</p>
     <button style="width:100%;margin-top:4px" onclick="sendSuggest()">本人に提案する</button><button class="plain" style="width:100%" onclick="st.sugKey=null;render()">やめる</button></section></div>` : '';
-  $('#view').innerHTML = tabs + table + picker + regSheet + sugSheet;
+  const rm = st.rmKey && seen.get(st.rmKey);
+  const rmSheet = rm ? `<div class="sheet-bg" onclick="if(event.target===this){st.rmKey=null;render()}"><section class="card sheet"><h2>${esc(rm.univ)} ${esc(rm.fac)} ${esc(rm.dep || '')} ${esc(rm.way || '')}<small>候補から外す</small></h2>
+    <p class="muted">受験校リストの状態を「辞退」にして、カレンダーとA票から外します。もう一度選べば候補に戻ります。</p>
+    <button style="width:100%;margin-top:4px" onclick="rmCandidate()">候補から外す</button><button class="plain" style="width:100%" onclick="st.rmKey=null;render()">やめる</button></section></div>` : '';
+  $('#view').innerHTML = tabs + table + picker + regSheet + sugSheet + rmSheet;
   $('#view').querySelectorAll('[data-sug]').forEach(b => b.onclick = () => { st.sugKey = b.dataset.sug; render(); });
   $('#view').querySelectorAll('[data-reg]').forEach(b => b.onclick = () => { st.regKey = b.dataset.reg; st.regDraft = { state: '検討中', pos: '' }; render(); });
-  $('#view').querySelectorAll('.chip[data-ck]').forEach(b => b.onclick = () => { const k = b.dataset.ck, i = sel.indexOf(k); i < 0 ? sel.push(k) : sel.splice(i, 1); save('jn_cmp', sel); render(); });
-  const cl = $('#cmpClear'); if (cl) cl.onclick = () => { save('jn_cmp', []); render(); };
+  $('#view').querySelectorAll('.chip[data-ck]').forEach(b => b.onclick = () => {
+    const k = b.dataset.ck, o = live.find(o => skey(o.x) === k);
+    if (o) { if (!realTent(o.x)) { toast('決定済みです。外すときは本人が受験校の画面から行います'); return; } st.rmKey = k; render(); return; }
+    const loc = load('jn_cmp', []), i = loc.indexOf(k); i < 0 ? loc.push(k) : loc.splice(i, 1); save('jn_cmp', loc); render(); });
+  const cl = $('#cmpClear'); if (cl) cl.onclick = () => { save('jn_cmp', load('jn_cmp', []).filter(k => regK.includes(k))); render(); };
 }
 function yDate(v, last) { // 要項の日付表記（2027-02-14／2/14／2月14日 など）→ 'YYYY-MM-DD'。期間は最後の日
   const t = String(v || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248)).replace(/(\d)\s+(?=[年月日\/])|([年月\/])\s+(?=\d)/g, '$1$2'), all = [];
@@ -934,12 +944,13 @@ function sendSuggest() {
   st.sugKey = null; render(); toast('本人に提案しました');
 }
 /* 要項比較で選んだ学部・方式を、まとめて「候補（検討中）」で受験校リストへ（保護者モードは端末内の試し置き） */
-function bulkTargets(sel) { return sel.filter(k => !st.data.schools.some(o => skey(o.x) === k)); }
+function bulkTargets(sel) { return sel.filter(k => !st.data.schools.some(o => skey(o.x) === k && o.x[20] !== '辞退')); }
+function rmCandidate() { const o = st.data.schools.find(o => skey(o.x) === st.rmKey && o.x[20] !== '辞退'); st.rmKey = null; if (o && realTent(o.x)) { enqueue({ type: 'status', row: o.row, state: '辞退', target: '受験校リスト', summary: `${schoolName(o.x)} を候補から外す${viewer() ? '（保護者）' : ''}` }); save('jn_cmp', load('jn_cmp', []).filter(k => k !== skey(o.x))); toast('候補から外しました'); } render(); }
 function bulkN(sel) { return bulkTargets(sel).length; }
 function bulkAdd() {
   const ks = bulkTargets(load('jn_cmp', [])); if (!ks.length) return;
   const tst = toast; toast = () => {};
-  try { ks.forEach(k => { st.regKey = k; st.regDraft = { state: '検討中', pos: '' }; addSchool(); }); } finally { toast = tst; st.regDraft = null; }
+  try { ks.forEach(k => { const old = st.data.schools.find(o => skey(o.x) === k && o.x[20] === '辞退'); if (old) { enqueue({ type: 'status', row: old.row, state: '検討中', target: '受験校リスト', summary: `${schoolName(old.x)} を候補に戻す` }); return; } st.regKey = k; st.regDraft = { state: '検討中', pos: '' }; addSchool(); }); } finally { toast = tst; st.regDraft = null; }
   render(); toast(`${ks.length}件を候補で追加しました。カレンダーとA票に点線で表示されます`);
 }
 function addSchool() {
