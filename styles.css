@@ -247,3 +247,7 @@ body.pm #top{padding-top:12px}
 .badge.pmb{background:#DDEFE5;color:#1F5C45}
 .badge.find{background:#FFF1E6;color:#B4470C}
 .chip.on .badge.find{background:#fff;color:#B4470C}
+
+details.adv{border-top:1px solid var(--line);padding:8px 0}
+details.adv summary{display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer;list-style:none;min-height:36px}
+details.adv summary::-webkit-details-marker{display:none}
