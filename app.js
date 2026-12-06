@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.4', APP_RELEASED = '2026-12-06';
+const APP_VERSION = '1.0.5', APP_RELEASED = '2026-12-06';
 const CHANGELOG = [
+  ['1.0.5', '2026-12-06', 'Googleログインを全環境でページ移動方式に統一（iPhoneで白紙になる不具合の修正）'],
   ['1.0.4', '2026-12-06', 'LINEから開いたときは自動でSafariに切り替え（アプリ内ブラウザはGoogleログイン不可）'],
   ['1.0.3', '2026-12-06', 'ホーム画面アプリでGoogleログインが白紙になる不具合を修正'],
   ['1.0.2', '2026-12-06', 'A票の上部を1行に圧縮（記入欄は「編集」時のみ表示）'],
@@ -114,7 +115,7 @@ function initAuth() {
   });
   return true;
 }
-/* ホーム画面アプリ（iOSのスタンドアロン表示）ではポップアップが白紙になるため、ページ移動（リダイレクト）方式でログインする */
+/* Googleログインはページ移動（リダイレクト）方式。ポップアップはiPhoneで白紙になるため使わない */
 const standalone = () => !!(navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches);
 const APP_URL = location.origin + location.pathname.replace(/index\.html$/, '');
 /* LINE・Instagram等のアプリ内ブラウザはGoogleがログインを許可しないため、Safariへ誘導する */
@@ -137,7 +138,7 @@ function takeRedirectToken() {
   st.privOK = (h.get('scope') || '').split(' ').includes(SCOPE_PRIV);
   localStorage.setItem(LS.session, '1'); st.afterRedirect = true;
 }
-function signIn(silent) { if (!st.demo && standalone()) return signInRedirect(silent); if (!initAuth()) { toast('ログイン部品を読み込み中です。少し待って再度押してください'); return; } st.tokenClient.requestAccessToken({ prompt: silent ? '' : 'select_account', include_granted_scopes: true }); }
+function signIn(silent) { if (!st.demo) return signInRedirect(silent); /* 全環境でページ移動方式 */ if (!initAuth()) { toast('ログイン部品を読み込み中です。少し待って再度押してください'); return; } st.tokenClient.requestAccessToken({ prompt: silent ? '' : 'select_account', include_granted_scopes: true }); }
 const authed = () => st.token && Date.now() < st.tokenExp;
 
 /* ---------- Sheets API ---------- */
