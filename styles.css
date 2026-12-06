@@ -35,7 +35,9 @@ label{font-size:13px;color:var(--sub);display:block;margin:10px 0 4px}
 .tbl{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .tbl table{border-collapse:collapse;font-size:12px;min-width:100%}
 .tbl th,.tbl td{border:1px solid var(--line);padding:6px 8px;vertical-align:top;text-align:left;min-width:120px}
-.tbl th{background:#F8F9FB;position:sticky;left:0}
+.tbl th{background:#F8F9FB}
+.tbl tr>:first-child{position:sticky;left:0;z-index:2;background:#F8F9FB;box-shadow:1px 0 0 var(--line)}
+.tbl td{background:var(--card)}
 .note{font-size:11px;color:var(--sub);margin-top:4px;white-space:pre-wrap}
 .src{font-size:11px}
 #toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#15171C;color:#fff;padding:10px 16px;border-radius:12px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90%}
@@ -251,3 +253,7 @@ body.pm #top{padding-top:12px}
 details.adv{border-top:1px solid var(--line);padding:8px 0}
 details.adv summary{display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer;list-style:none;min-height:36px}
 details.adv summary::-webkit-details-marker{display:none}
+
+/* 要項比較：横向き・広い画面では1列で全幅、iPhone縦は項目欄を細く */
+@media (min-width:768px){#view.plan-cmp{column-count:1!important}}
+@media (max-width:600px){.tbl tr>:first-child{min-width:60px;width:60px;max-width:60px;padding:6px 4px;font-size:11px;line-height:1.35}.tbl th:not(:first-child),.tbl td{min-width:132px}}

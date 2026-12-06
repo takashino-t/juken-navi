@@ -344,7 +344,7 @@ function render() {
   if (!st.demo && !authed() && !localStorage.getItem(LS.session)) return renderLogin();
   if (needOnboard) return renderOnboard();
   st.noGear = false;
-  $('#view').className = 'v-' + st.tab + (st.tab === 'cal' ? ' cal-' + calView : '');
+  $('#view').className = 'v-' + st.tab + (st.tab === 'cal' ? ' cal-' + calView : '') + (st.tab === 'plan' ? ' plan-' + planView : '');
   ({ home: renderHome, cal: renderCal, plan: renderPlan, find: renderFind, focus: renderFocus, settings: renderSettings })[st.tab]();
 }
 function syncBadge() {
