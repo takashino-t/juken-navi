@@ -4,9 +4,15 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
+const APP_VERSION = '1.0.0', APP_RELEASED = '2026-12-06';
+const CHANGELOG = [
+  ['1.0.0', '2026-12-06', '設定（歯車）と版表示・更新のお知らせ／要項比較から受験校に追加／勉強時間は本人だけの保存領域へ（共有範囲を選択）／模試タイマーを自由に登録／集中音に雨・焚き火・波・風・川／目標時間タイマーと集中モード／タブ名を英語に／保護者モード（深緑・本人に提案）／要項比較を志望系統・科目で絞り込み'],
+  ['0.9', '2026-12-06', 'A票：同じ日の試験は列を追加・左欄などを編集入力']];
+const SCOPE = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.appdata';
+const SCOPE_PRIV = 'https://www.googleapis.com/auth/drive.appdata';
 const API = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const LS = { cache: 'jn_cache', queue: 'jn_queue', meta: 'jn_meta', session: 'jn_session', exam: 'jn_exam', tab: 'jn_tab' };
+const REL = { cache: 'no-store' };
 
 /* ---------- シート定義（無ければ初回ログイン時に自動作成） ---------- */
 const SHEETS = {
@@ -19,7 +25,8 @@ const SHEETS = {
   '比較表': null,
   '保存状況': ['最終バックアップ', 'バックアップURL', 'バックアップフォルダURL', '保持日数'],
   'Claude依頼': ['依頼ID', '依頼日時', '大学', '学部・方式', 'メモ', '状態', 'Claudeの回答', '完了日', '端末'],
-  '手続き進捗': ['キー（大学｜学部｜学科｜方式）', '大学', '学部', '方式', '項目', '期限', '完了日', 'メモ', '端末']
+  '手続き進捗': ['キー（大学｜学部｜学科｜方式）', '大学', '学部', '方式', '項目', '期限', '完了日', 'メモ', '端末'],
+  '共有_勉強時間': ['期間', '開始日', '分', '更新日時']
 };
 const K = '要項データ!';
 const KEY = `${K}A2:A&"｜"&${K}B2:B&"｜"&${K}C2:C&"｜"&${K}D2:D`;
@@ -35,9 +42,11 @@ const COMPARE_FORMULAS = [[
 const SUBJECTS = ['英語', '現代文', '古文', '漢文', '日本史', '世界史', '地理', '公共', '政治・経済', '倫理', '数学IA', '数学IIBC', '情報', '小論文'];
 const KYOTSU = ['英語R', '英語L', '国語', '数学IA', '数学IIBC', '歴史総合,日本史探究', '歴史総合,世界史探究', '地理総合,地理探究', '公共,倫理', '公共,政治・経済', '地理総合/歴史総合/公共', '物理基礎/化学基礎/生物基礎/地学基礎（2つ）', '情報I', '受験しない'];
 const FIELDS = ['法', '経済', '商・経営', '文', '社会', '国際・外国語', '総合政策・情報', '教育', 'その他'];
-const MOSHI = [ // 共通テストの試験時間（分）。模試タイマーの初期値。2027年度は要項で再確認
-  ['英語R', 80], ['英語L', 60], ['国語', 90], ['数学IA', 70], ['数学IIBC', 70], ['地歴公民1科目', 60], ['地歴公民2科目', 130], ['情報I', 60], ['任意', 30]];
-const NOISES = [['ブラウン', 'brown'], ['ピンク', 'pink'], ['ホワイト', 'white']];
+const MOSHI = [ // 共通テストの試験時間（分）。模試タイマーの初期セット。2027年度は要項で再確認
+  ['英語R', 80], ['英語L', 60], ['国語', 90], ['数学IA', 70], ['数学IIBC', 70], ['地歴公民1科目', 60], ['地歴公民2科目', 130], ['情報I', 60]];
+const NOISES = [['雨', 'rain'], ['焚き火', 'fire'], ['波', 'wave'], ['風', 'wind'], ['川', 'river'], ['ブラウン', 'brown'], ['ピンク', 'pink'], ['ホワイト', 'white']];
+const NOISE_IC = { rain: '<path d="M7 15a4 4 0 0 1 .5-8A5 5 0 0 1 17 8a3.5 3.5 0 0 1 0 7"/><path d="M8 18l-1 2M12 18l-1 2M16 18l-1 2"/>', fire: '<path d="M12 3c1 3 4 5 4 9a4 4 0 0 1-8 0c0-2 1-3 2-4 0 2 1 3 2 3-1-3 0-5 0-8z"/><path d="M5 21l14-3M5 18l14 3"/>', wave: '<path d="M3 10c2-2 4-2 6 0s4 2 6 0 4-2 6 0M3 15c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>', wind: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7"/>', river: '<path d="M6 3c4 4-4 7 0 11s-2 7 0 7M14 3c4 4-4 7 0 11s-2 7 0 7"/>', brown: '<circle cx="12" cy="12" r="7"/><path d="M8 12h8"/>', pink: '<circle cx="12" cy="12" r="7"/><path d="M8 12c1.5-2 2.5 2 4 0s2.5 2 4 0"/>', white: '<circle cx="12" cy="12" r="7"/><path d="M7.5 12l1.5-2 1.5 4 1.5-5 1.5 6 1.5-4 1.5 2"/>' };
+const TAB_TITLE = { home: 'Today', cal: 'Calendar', plan: 'Plan', find: 'Explore', focus: 'Focus', settings: 'Settings' };
 
 /* ---------- 状態 ---------- */
 const st = {
@@ -46,8 +55,12 @@ const st = {
   queue: load(LS.queue, []),
   meta: load(LS.meta, { lastRead: null, lastWrite: null, lastError: null }),
   tab: localStorage.getItem(LS.tab) || 'home',
-  onboard: 0, draft: null, noise: null
+  onboard: 0, draft: null, noise: null,
+  priv: load('jn_priv', { study: [], presets: [], presetsAt: '', share: 'week', shareAt: '', hideKyotsu: false }), // 本人だけの記録（本人のGoogleドライブのアプリ専用領域＋端末控え）
+  privMeta: load('jn_priv_meta', { dirty: false, lastSave: null, lastLoad: null, error: null, fileId: null })
 };
+const viewer = () => !!localStorage.getItem('jn_viewer');
+const myStudy = () => viewer() ? [] : st.priv.study;
 function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
 function save(k, v) { localStorage.setItem(k, JSON.stringify(v)); }
 const $ = s => document.querySelector(s);
@@ -76,13 +89,14 @@ function initAuth() {
     callback: r => {
       if (r.error) { toast('ログインできませんでした'); return; }
       st.token = r.access_token; st.tokenExp = Date.now() + (r.expires_in - 60) * 1000;
+      st.privOK = google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE_PRIV);
       localStorage.setItem(LS.session, '1');
       syncAll();
     }
   });
   return true;
 }
-function signIn(silent) { if (!initAuth()) { toast('ログイン部品を読み込み中です。少し待って再度押してください'); return; } st.tokenClient.requestAccessToken({ prompt: silent ? '' : 'select_account' }); }
+function signIn(silent) { if (!initAuth()) { toast('ログイン部品を読み込み中です。少し待って再度押してください'); return; } st.tokenClient.requestAccessToken({ prompt: silent ? '' : 'select_account', include_granted_scopes: true }); }
 const authed = () => st.token && Date.now() < st.tokenExp;
 
 /* ---------- Sheets API ---------- */
@@ -103,38 +117,100 @@ async function ensureSheets() {
   if (yid != null) await api(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests: [{ addConditionalFormatRule: { index: 0, rule: { ranges: [{ sheetId: yid, startRowIndex: 1, startColumnIndex: 0, endColumnIndex: 15 }], booleanRule: { condition: { type: 'CUSTOM_FORMULA', values: [{ userEnteredValue: `=AND($L2<>"",NOT(REGEXMATCH(TO_TEXT($L2),"${CFG.TARGET_YEAR}")))` }] }, format: { backgroundColor: { red: 0.99, green: 0.87, blue: 0.86 } } } } } }] }) });
 }
 async function readAll() {
-  const ranges = ['受験校リスト!A6:Z205', 'プロフィール!A2:C50', '勉強記録!A2:H', 'アドバイス!A2:L', 'Claude提案!A2:I', '要項データ!A2:O', '保存状況!A2:D2', 'Claude依頼!A2:I', '手続き進捗!A2:I'];
+  const ranges = ['受験校リスト!A6:Z205', 'プロフィール!A2:C50', '勉強記録!A2:H', 'アドバイス!A2:L', 'Claude提案!A2:I', '要項データ!A2:O', '保存状況!A2:D2', 'Claude依頼!A2:I', '手続き進捗!A2:I', '共有_勉強時間!A2:D400'];
   const q = ranges.map(r => 'ranges=' + encodeURIComponent(r)).join('&');
   const r = await api(`/values:batchGet?${q}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`);
   const v = i => r.valueRanges[i].values || [];
   const d = st.data;
   d.schools = v(0).map((x, i) => ({ row: i + 6, x })).filter(o => o.x[3]);
   d.profile = Object.fromEntries(v(1).filter(x => x[0]).map(x => [x[0], x[1] ?? '']));
-  d.study = v(2).map(x => ({ id: x[0], date: x[1], start: x[2], min: +x[3] || 0, subj: x[4], kind: x[5], memo: x[6] }));
+  d.sheetStudy = v(2).map(x => ({ id: x[0], date: x[1], start: x[2], min: +x[3] || 0, subj: x[4], kind: x[5], memo: x[6] })).filter(x => x.id);
+  d.study = [];
   d.advice = v(3).map(x => ({ id: x[0], show: x[1], theme: x[2], body: x[3], title: x[4], url: x[5], ch: x[6], views: x[7], pub: x[8], checked: x[9], why: x[10], when: x[11] }));
   d.proposals = v(4).map((x, i) => ({ row: i + 2, date: x[0], univ: x[1], fac: x[2], dep: x[3], way: x[4], why: x[5], url: x[6], state: x[7] || '未確認' }));
   d.yoko = v(5).map(x => ({ univ: x[0], fac: x[1], dep: x[2], way: x[3], item: x[4], val: x[5], note: x[6], url: x[7], doc: x[8], page: x[9], pdf: x[10], year: x[11], checked: x[12], who: x[13], state: x[14] }));
   d.backup = v(6)[0] || [];
   d.requests = v(7).map((x, i) => ({ row: i + 2, id: x[0], at: x[1], univ: x[2], fac: x[3], memo: x[4], state: x[5] || '未対応', answer: x[6], done: x[7] }));
   d.procs = v(8).map(x => ({ key: x[0], item: x[4], due: x[5], done: x[6] })).filter(o => o.key);
+  d.shared = v(9).filter(x => x[1]).map(x => ({ kind: x[0], date: typeof x[1] === 'number' ? ymd(serialToDate(x[1])) : String(x[1]).slice(0, 10), min: +x[2] || 0 }));
   save(LS.cache, d);
   st.meta.lastRead = nowStr(); save(LS.meta, st.meta);
 }
 
+/* ---------- 本人だけの記録：本人のGoogleドライブ「アプリ専用の保存領域」（家族のアカウントからは見えない） ---------- */
+const PRIV_FILE = 'juken-navi-private.json', DRIVE = 'https://www.googleapis.com/drive/v3/files', UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+async function dapi(url, opt = {}) {
+  const r = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + st.token, ...(opt.headers || {}) } });
+  if (!r.ok) { const t = await r.text(); throw new Error('Drive ' + r.status + ' ' + t.slice(0, 160)); }
+  return r.status === 204 ? null : r.json();
+}
+function savePrivLocal() { save('jn_priv', st.priv); }
+function privChanged() { st.priv.updated = nowStr(); savePrivLocal(); st.privMeta.dirty = true; save('jn_priv_meta', st.privMeta); pushShare(); syncPriv(); }
+function mergePriv(remote) { // 記録はIDで合算（消えない）、登録・設定は新しい方を採用
+  if (!remote) return;
+  const ids = new Set(st.priv.study.map(s => s.id));
+  for (const s of remote.study || []) if (!ids.has(s.id)) st.priv.study.push(s);
+  st.priv.study.sort((a, b) => (dkey(a) + (a.start || '')).localeCompare(dkey(b) + (b.start || '')));
+  if ((remote.presetsAt || '') > (st.priv.presetsAt || '')) { st.priv.presets = remote.presets || []; st.priv.presetsAt = remote.presetsAt; st.priv.hideKyotsu = !!remote.hideKyotsu; }
+  if ((remote.shareAt || '') > (st.priv.shareAt || '')) { st.priv.share = remote.share || 'none'; st.priv.shareAt = remote.shareAt; }
+  if (remote.imported) st.priv.imported = remote.imported;
+}
+let privBusy = false;
+async function syncPriv() {
+  if (st.demo || viewer() || !authed() || !st.privOK || privBusy || !navigator.onLine) return;
+  privBusy = true;
+  try {
+    if (!st.privMeta.fileId) {
+      const f = await dapi(`${DRIVE}?spaces=appDataFolder&q=${encodeURIComponent(`name='${PRIV_FILE}' and trashed=false`)}&fields=files(id)`);
+      st.privMeta.fileId = f.files[0]?.id || null;
+    }
+    if (st.privMeta.fileId) { mergePriv(await dapi(`${DRIVE}/${st.privMeta.fileId}?alt=media`)); st.privMeta.lastLoad = nowStr(); }
+    savePrivLocal();
+    const body = JSON.stringify(st.priv);
+    if (st.privMeta.fileId) await dapi(`${UPLOAD}/${st.privMeta.fileId}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body });
+    else {
+      const fd = new FormData();
+      fd.append('metadata', new Blob([JSON.stringify({ name: PRIV_FILE, parents: ['appDataFolder'] })], { type: 'application/json' }));
+      fd.append('file', new Blob([body], { type: 'application/json' }));
+      st.privMeta.fileId = (await dapi(`${UPLOAD}?uploadType=multipart&fields=id`, { method: 'POST', body: fd })).id;
+    }
+    st.privMeta.dirty = false; st.privMeta.lastSave = nowStr(); st.privMeta.error = null;
+  } catch (e) { st.privMeta.error = nowStr() + ' ' + e.message; }
+  save('jn_priv_meta', st.privMeta); privBusy = false;
+}
+function shareRows() { // 本人が選んだ範囲だけを共有シートへ（科目・開始時刻・メモは出さない）
+  const by = byDay(), mode = st.priv.share, rows = [];
+  if (mode === 'day') Object.keys(by).sort().slice(-120).forEach(k => rows.push(['日', k, by[k], nowStr()]));
+  if (mode === 'week') { const w = {}; for (const k in by) { const d = new Date(k + 'T00:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); const m = ymd(d); w[m] = (w[m] || 0) + by[k]; } Object.keys(w).sort().slice(-20).forEach(k => rows.push(['週', k, w[k], nowStr()])); }
+  return rows;
+}
+function pushShare() {
+  if (st.demo || viewer()) return;
+  st.queue = st.queue.filter(o => o.type !== 'share'); save(LS.queue, st.queue);
+  enqueue({ type: 'share', rows: shareRows(), target: '共有_勉強時間', summary: '共有する勉強時間を更新（' + ({ none: '共有しない', week: '週の合計', day: '日ごとの合計' })[st.priv.share] + '）' }, true);
+}
+function setShare(m) { st.priv.share = m; st.priv.shareAt = nowStr(); privChanged(); render(); toast(m === 'none' ? '勉強時間は自分だけに表示されます' : '選んだ範囲だけを家族と共有します'); }
+function importSheetStudy() {
+  const ids = new Set(st.priv.study.map(s => s.id)); let n = 0;
+  for (const s of st.data.sheetStudy || []) if (!ids.has(s.id)) { st.priv.study.push({ ...s, date: dkey(s) }); n++; }
+  st.priv.imported = nowStr(); privChanged(); render(); toast(`${n}件を自分だけの記録に取り込みました`);
+}
+
 /* ---------- 書き込み（送信待ちキュー：成功するまで端末に残す） ---------- */
-function enqueue(op) {
+function enqueue(op, quiet) {
   op.id = uid(); op.at = nowStr(); op.dev = device();
   if (!st.demo) { st.queue.push(op); save(LS.queue, st.queue); } // デモは端末内表示のみ
-  applyLocal(op); render(); flush();
+  applyLocal(op); if (!quiet) render(); flush();
 }
 function applyLocal(op) { // 送信前でも画面に即反映
   const d = st.data;
-  if (op.type === 'study') d.study.push(op.rec);
   if (op.type === 'request') (d.requests ||= []).push({ ...op.req, at: op.at, state: '送信待ち' });
   if (op.type === 'profile') d.profile = { ...op.profile };
   if (op.type === 'proposal') { const p = d.proposals.find(p => p.row === op.row); if (p) p.state = op.state; }
+  if (op.type === 'suggest') d.proposals.push({ row: 0, date: op.at.slice(0, 10), ...op.p, url: '', state: '未確認' });
   if (op.type === 'proc') { d.procs ||= []; const o = d.procs.find(o => o.key === op.p.key && o.item === op.p.item); if (o) o.done = op.p.done; else d.procs.push({ ...op.p }); }
   if (op.type === 'status') { const o = d.schools.find(o => o.row === op.row); if (o) o.x[20] = op.state; }
+  if (op.type === 'addSchool') { const a = op.s, x = []; x[1] = a.kubun; x[2] = a.exam; x[3] = a.univ; x[4] = a.fac; x[5] = a.dep; x[6] = a.way; x[8] = a.apply; x[10] = a.ann; x[11] = a.proc; x[16] = a.pos; x[20] = a.state; d.schools.push({ row: 0, x }); }
   save(LS.cache, d);
 }
 let flushing = false;
@@ -143,13 +219,15 @@ async function flush() {
   if (!authed()) return;
   flushing = true;
   try {
+    let reread = false;
     while (st.queue.length) {
       const op = st.queue[0];
-      await send(op);
+      await send(op); if (op.type === 'addSchool') reread = true;
       await api('/values/' + encodeURIComponent('変更履歴!A1') + ':append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS', { method: 'POST', body: JSON.stringify({ values: [[op.at, op.type, op.target || '', op.summary || '', op.dev]] }) });
       st.queue.shift(); save(LS.queue, st.queue);
       st.meta.lastWrite = nowStr(); st.meta.lastError = null; save(LS.meta, st.meta);
     }
+    if (reread) await readAll();
   } catch (e) { st.meta.lastError = nowStr() + ' ' + e.message; save(LS.meta, st.meta); }
   flushing = false; render();
 }
@@ -164,6 +242,27 @@ async function send(op) {
     return put('プロフィール!A2:C50', rows);
   }
   if (op.type === 'status') return put(`受験校リスト!U${op.row}`, [[op.state]]);
+  if (op.type === 'suggest') { const p = op.p; return app('Claude提案!A1', [[op.at.slice(0, 10), p.univ, p.fac, p.dep, p.way, p.why, '', '未確認', '']]); }
+  if (op.type === 'share') {
+    await api('/values/' + encodeURIComponent('共有_勉強時間!A2:D400') + ':clear', { method: 'POST', body: '{}' });
+    return op.rows.length ? put('共有_勉強時間!A2', op.rows) : null;
+  }
+  if (op.type === 'addSchool') { // 受験校リストの空き行へ追加（要項の日付が読み取れた分も記入）
+    const r = await api('/values/' + encodeURIComponent('受験校リスト!D6:D205'));
+    const vals = r.values || []; let i = vals.findIndex(x => !x[0]); if (i < 0) i = vals.length;
+    if (i >= 200) throw new Error('受験校リストが満杯です');
+    const row = 6 + i, a = op.s, data = [
+      { range: `受験校リスト!D${row}:G${row}`, values: [[a.univ, a.fac, a.dep, a.way]] },
+      { range: `受験校リスト!U${row}`, values: [[a.state]] },
+      { range: `受験校リスト!X${row}`, values: [['要項比較から追加 ' + op.at.slice(0, 10)]] }];
+    if (a.kubun) data.push({ range: `受験校リスト!B${row}`, values: [[a.kubun]] });
+    if (a.exam) data.push({ range: `受験校リスト!C${row}`, values: [[a.exam]] });
+    if (a.apply) data.push({ range: `受験校リスト!I${row}`, values: [[a.apply]] });
+    if (a.ann) data.push({ range: `受験校リスト!K${row}`, values: [[a.ann]] });
+    if (a.proc) data.push({ range: `受験校リスト!L${row}`, values: [[a.proc]] });
+    if (a.pos) data.push({ range: `受験校リスト!Q${row}`, values: [[a.pos]] });
+    return api('/values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data }) });
+  }
   if (op.type === 'proc') {
     const q = op.p, r = await api('/values/' + encodeURIComponent('手続き進捗!A2:E'));
     const i = (r.values || []).findIndex(x => x[0] === q.key && x[4] === q.item);
@@ -186,17 +285,24 @@ async function send(op) {
 async function syncAll() {
   if (st.demo) return;
   if (!authed()) { render(); return; }
-  try { await ensureSheets(); await flush(); await readAll(); toast('最新の状態に更新しました'); }
+  try { await ensureSheets(); await flush(); await readAll(); await syncPriv(); if (!viewer()) pushShare(); checkUpdate(); toast('最新の状態に更新しました'); }
   catch (e) { st.meta.lastError = nowStr() + ' ' + e.message; save(LS.meta, st.meta); toast('更新に失敗しました（端末内の記録は保持されています）'); }
   render();
 }
 window.addEventListener('online', () => { if (authed()) flush(); });
 
 /* ---------- 描画 ---------- */
+const GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
 function header(title, right = '') {
   const d = new Date();
-  $('#top').innerHTML = `<div><p class="date">${d.getMonth() + 1}月${d.getDate()}日（${wd[d.getDay()]}）</p><h1>${esc(title)}</h1></div>${right}`;
+  const gear = st.tab === 'settings' || st.noGear ? '' : `<button class="gear" onclick="go('settings')" aria-label="設定">${GEAR}</button>`;
+  const upd = st.newVer ? `<div class="upd"><span>新しい版（v${esc(st.newVer.version)}）があります</span><button onclick="applyUpdate()">更新</button></div>` : '';
+  $('#top').innerHTML = `<div class="tline"><div><p class="date">${d.getMonth() + 1}月${d.getDate()}日（${wd[d.getDay()]}）</p><h1>${esc(title)}</h1></div><div class="tright">${right}${gear}</div></div>${upd}`;
 }
+async function checkUpdate() { // 公開中の版と比べ、古ければお知らせ
+  try { const r = await fetch('version.json?t=' + Date.now(), REL); if (!r.ok) return; const v = await r.json(); st.latest = v; st.latestAt = nowStr(); st.newVer = v.version !== APP_VERSION ? v : null; render(); } catch { }
+}
+async function applyUpdate() { try { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); } catch { } location.reload(); }
 function countTarget() { const p = st.data.profile; return { name: p.カウント名 || '共通テスト', date: p.カウント日 || CFG.EXAM_DATE }; }
 function examCount() {
   const t = countTarget();
@@ -204,11 +310,14 @@ function examCount() {
   return days >= 0 && !isNaN(days) ? `<button class="count plain" onclick="go('settings')" aria-label="カウントダウンの設定"><p>${esc(t.name)}まで</p><b>${days}<span style="font-size:14px">日</span></b></button>` : '';
 }
 function render() {
+  document.body.classList.toggle('pm', viewer());
+  const pmb = $('#pmBar'); if (pmb) pmb.style.display = viewer() ? '' : 'none';
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
   const needOnboard = (!st.data.profile['登録日'] && !localStorage.getItem('jn_viewer')) || st.editing;
   $('#tabs').style.display = needOnboard ? 'none' : '';
   if (!st.demo && !authed() && !localStorage.getItem(LS.session)) return renderLogin();
   if (needOnboard) return renderOnboard();
+  st.noGear = false;
   $('#view').className = 'v-' + st.tab + (st.tab === 'cal' ? ' cal-' + calView : '');
   ({ home: renderHome, cal: renderCal, plan: renderPlan, find: renderFind, focus: renderFocus, settings: renderSettings })[st.tab]();
 }
@@ -220,6 +329,7 @@ function syncBadge() {
   return `<p class="muted" style="margin:0"><span class="status-dot ${cls === 'ok' ? '' : cls}"></span>${esc(txt)}${login} <button class="plain" onclick="go('settings')">保存状況 ›</button></p>`;
 }
 function renderLogin() {
+  st.noGear = true;
   header('受験ナビ');
   $('#tabs').style.display = 'none';
   $('#view').innerHTML = `<section class="card"><h2>はじめに</h2>
@@ -229,6 +339,7 @@ function renderLogin() {
 }
 /* 初回登録（6ステップ） */
 function renderOnboard() {
+  st.noGear = true;
   header('はじめの設定');
   const p = st.draft ||= load('jn_draft', null) || { 受講科目: [], 共テ科目: [], 志望系統: [], 志望校: '', 目標時間: '4' };
   save('jn_draft', p);
@@ -269,7 +380,7 @@ function events() {
   return ev.sort((a, b) => a.d - b.d);
 }
 function dkey(s) { return typeof s.date === 'number' ? ymd(serialToDate(s.date)) : String(s.date).slice(0, 10); }
-function byDay() { const m = {}; for (const s of st.data.study) { const k = dkey(s); m[k] = (m[k] || 0) + s.min; } return m; }
+function byDay() { const m = {}; for (const s of myStudy()) { const k = dkey(s); m[k] = (m[k] || 0) + s.min; } return m; }
 function goalMin() { return (+st.data.profile.目標時間 || 4) * 60; }
 function hmStr(m) { m = Math.round(m); const h = Math.floor(m / 60), r = m % 60; return h ? `${h}時間${r ? r + '分' : ''}` : `${r}分`; }
 function remainText(done, goal) { return done >= goal ? `今日の目標に到達${done > goal ? `（+${hmStr(done - goal)}）` : ''}` : `目標まであと${hmStr(goal - done)}`; }
@@ -330,7 +441,7 @@ function mtnSVG(m, w, h, opt = {}) { // 実際の山容を単純化したシル�
     <polygon points="${pts.filter((p, k) => k <= pts.findIndex(q => q[1] === topY)).map(([x, y]) => `${x / 100 * w},${y / 100 * h}`).join(' ')} ${pts.find(p => p[1] === topY)[0] / 100 * w},${h}" fill="#000" opacity=".08"/>`;
 }
 function mountainCard(extraMin = 0) {
-  const all = st.data.study.reduce((a, s) => a + s.min, 0) + extraMin, c = climb(all), b = climb(Math.max(0, all - todayMin() - extraMin));
+  const all = myStudy().reduce((a, s) => a + s.min, 0) + extraMin, c = climb(all), b = climb(Math.max(0, all - todayMin() - extraMin));
   const W = 340, H = 190, [px, py] = ridgeXY(c.m[2], c.f), X = px / 100 * W, Y = py / 100 * H;
   const trail = c.m[2].slice(0, c.m[2].findIndex(p => p[1] <= py) + 0).map(([x, y]) => `${x / 100 * W},${y / 100 * H}`).join(' ');
   const done = [...Array(c.i)].map((_, k) => MOUNTAINS[k % MOUNTAINS.length]), todayTop = c.i - b.i;
@@ -346,7 +457,7 @@ function mountainCard(extraMin = 0) {
 /* ---------- 科目別の積み上げ（日・週・累計） ---------- */
 let stackMode = localStorage.getItem('jn_stack') || 'day', stackSel = null;
 function stackCard() {
-  const t = today0(), goal = goalMin(), study = st.data.study;
+  const t = today0(), goal = goalMin(), study = myStudy();
   const subjects = [...new Set(study.map(s => s.subj))];
   let cols = [], goalLine = null, title = '';
   if (stackMode === 'week') {
@@ -376,17 +487,22 @@ function stackCard() {
 </section>`;
 }
 function bindStack() { const s = $('#stackSvg'); if (s) s.querySelectorAll('.bcol').forEach(g => g.onclick = () => { stackSel = +g.dataset.i; render(); }); }
-function todayMin() { const t = ymd(new Date()); return st.data.study.filter(s => String(s.date) === t || (typeof s.date === 'number' && ymd(serialToDate(s.date)) === t)).reduce((a, s) => a + s.min, 0); }
+function todayMin() { const t = ymd(new Date()); return myStudy().filter(s => String(s.date) === t || (typeof s.date === 'number' && ymd(serialToDate(s.date)) === t)).reduce((a, s) => a + s.min, 0); }
 
 function renderHome() {
-  header('今日', examCount());
+  header(TAB_TITLE.home, examCount());
   const today = new Date(ymd(new Date()) + 'T00:00:00');
   const up = events().filter(e => e.d >= today).slice(0, 5);
   const goal = (+st.data.profile.目標時間 || 4) * 60, done = todayMin();
   const adv = st.data.advice.filter(a => a.show === '表示');
   const a = adv.length ? adv[new Date().getDate() % adv.length] : null;
   const kindCls = k => k === '出願締切' || k === '手続締切' ? 'warn' : k === '試験' ? '' : 'gray';
-  $('#view').innerHTML = `
+  const sh = st.data.shared || [], shKind = sh[0]?.kind;
+  const sharedCard = !viewer() ? '' : sh.length ? `<section class="card"><h2>本人の勉強時間 <small>${shKind === '週' ? '週ごとの合計' : '日ごとの合計'}（本人が共有）</small></h2>${sh.slice(-8).reverse().map(r => `<div class="row"><span>${md(new Date(r.date + 'T00:00:00'))}${shKind === '週' ? '〜の週' : ''}</span><b>${hmStr(r.min)}</b></div>`).join('')}</section>` : '';
+  $('#view').innerHTML = viewer() ? `${sharedCard}
+  <section class="card"><h2>近い予定 <small><a href="#" onclick="go('cal');return false">すべて</a></small></h2>
+    ${up.length ? up.map(e => evLine(e, true)).join('') : '<p class="muted">受験校リストに日程を入れると、ここに表示されます。</p>'}</section>
+  <section class="card">${syncBadge()}</section>` : `
   <section class="card"><h2>今日の勉強 <small>目標 ${goal / 60}時間</small></h2>
     <div class="today">${ring(done, goal)}<div><div class="big" style="text-align:left;margin:0">${Math.floor(done / 60)}<small style="font-size:16px">時間</small>${done % 60}<small style="font-size:16px">分</small></div>
     <p class="remain ${done >= goal ? 'ok' : ''}">${remainText(done, goal)}</p></div></div>
@@ -539,7 +655,7 @@ function dayRow(x, ev, t0, showMonth) { // 1日＝1行。日付と1件目を上�
   return `<div class="wday ${+x === +t0 ? 'tdrow' : ''} ${es.length ? '' : 'empty'} ${dw === 1 ? 'mon' : ''}"><span class="wdn ${hol}">${showMonth || x.getDate() === 1 ? `<em>${x.getMonth() + 1}月</em>` : ''}<b>${x.getDate()}</b><small>${wd[dw]}</small></span><div class="wev">${es.map(e => evLine(e)).join('')}</div></div>`;
 }
 function renderCal() {
-  header('カレンダー', examCount());
+  header(TAB_TITLE.cal, examCount());
   const ev = events(), t0 = today0();
   const seg = `<div class="seg">${[['month', '月'], ['week', '週'], ['row', '予定一覧'], ['ahyo', '塾提出A票']].map(([k, n]) => `<button class="${calView === k ? 'on' : ''}" onclick="calView='${k}';localStorage.setItem('jn_calview','${k}');render()">${n}</button>`).join('')}</div>`;
   const badge = e => `<span class="badge ${e.k.includes('締切') ? 'warn' : e.k === '試験' ? '' : 'gray'}">${e.k}</span>${e.tent ? ' <span class="badge gray">仮</span>' : ''}`;
@@ -583,14 +699,14 @@ function renderCal() {
 }
 let planView = 'list';
 function renderPlan() {
-  header('戦略', examCount());
+  header(TAB_TITLE.plan, examCount());
   const tabs = `<div class="chips" style="margin-bottom:4px"><button class="chip ${planView === 'list' ? 'on' : ''}" onclick="planView='list';render()">受験校</button><button class="chip ${planView === 'cmp' ? 'on' : ''}" onclick="planView='cmp';render()">要項比較</button></div>`;
   if (planView === 'list' && st.procOf) {
     const o = st.data.schools.find(o => skey(o.x) === st.procOf);
     if (o) { const x = o.x, ps = procState(x), ex = serialToDate(x[2]), tent = isTent(x);
       $('#view').innerHTML = `<section class="card"><button class="plain" onclick="st.procOf=null;render()">‹ 受験校の一覧</button><h2 style="margin-top:6px">${esc(schoolName(x))} ${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}</h2>
         <div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}</span><span>試験 ${ex ? md(ex) : '未定'} ${ex ? limTag(ex) : ''}</span></div>
-        ${tent ? `<button style="width:100%;margin-top:8px" onclick="setDecided(${o.row})">決定にする</button>` : ''}</section>
+        ${tent && !viewer() ? `<button style="width:100%;margin-top:8px" onclick="setDecided(${o.row})">決定にする</button>` : ''}</section>
         <section class="card"><h2>手続き <small>${ps.n}／${ps.list.length} 完了</small></h2><div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div>
         ${ps.list.map((p, i) => `<button class="chk ${p.done ? 'd' : ''}" onclick="toggleProc(${i})"><i>${p.done ? '✓' : ''}</i><span>${esc(p.item)}</span><span class="r">${p.done ? `<span class="muted">${esc(String(p.done).slice(5).replace('-', '/'))} 完了</span>` : p.due ? `${md(p.due)} ${limTag(p.due)}` : '<span class="muted">期限未入力</span>'}</span></button>`).join('')}
 </section>`;
@@ -602,44 +718,90 @@ function renderPlan() {
     const card = o => { const x = o.x, tent = isTent(x), ps = procState(x), ex = serialToDate(x[2]);
       return `<section class="card ${tent ? 'tent' : ''}"><div onclick="st.procOf='${esc(skey(x))}';render()" style="cursor:pointer"><h2><span>${esc(schoolName(x))} ${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}</span><small>${tent ? '試験 ' + (ex ? md(ex) : '未定') : ps.n + '／' + ps.list.length + ' 完了'}</small></h2>
       ${tent ? `<div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}${x[16] ? '・' + esc(x[16]) : ''}</span>${ex ? limTag(ex) : ''}</div>` : `<div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div><div class="row"><span>次：${ps.next ? esc(ps.next.item) : 'すべて完了'}</span>${ps.next && ps.next.due ? `<span>${md(ps.next.due)} ${limTag(ps.next.due)}</span>` : ''}</div>`}</div>
-      ${tent ? `<button class="ghost" style="margin-top:6px" onclick="setDecided(${o.row})">決定にする</button>` : ''}</section>`; };
-    $('#view').innerHTML = tabs + (live.length ? `<p class="muted" style="margin:0 4px">決定 ${dec.length}校／仮置き ${ten.length}校</p>` + dec.map(card).join('') + ten.map(card).join('') : '<section class="card"><p class="muted">受験校リストが空です。「発見」の提案から採用するか、シートに入力してください。</p></section>');
+      ${tent && !viewer() ? `<button class="ghost" style="margin-top:6px" onclick="setDecided(${o.row})">決定にする</button>` : ''}</section>`; };
+    $('#view').innerHTML = tabs + (live.length ? `<p class="muted" style="margin:0 4px">決定 ${dec.length}校／仮置き ${ten.length}校</p>` + dec.map(card).join('') + ten.map(card).join('') : '<section class="card"><p class="muted">受験校リストが空です。「Explore」の提案から採用するか、シートに入力してください。</p></section>');
     return;
   }
   if (false) {
     const rows = st.data.schools.map(o => o.x);
-    $('#view').innerHTML = tabs + `<section class="card"><h2>受験校 <small>${rows.length}校</small></h2>${rows.length ? rows.map(x => `<div class="row"><div><b>${esc(x[3])}</b> ${esc(x[4] || '')} ${esc(x[5] || '')}<br><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}</span></div><div style="text-align:right">${x[16] ? `<span class="badge ${x[16] === '安全校' ? 'ok' : x[16] === '目標校' ? 'warn' : ''}">${esc(x[16])}</span>` : ''}<br><span class="muted">${esc(x[20] || '')}</span></div></div>`).join('') : '<p class="muted">受験校リストが空です。「発見」の提案から採用するか、シートに入力してください。</p>'}</section>`;
+    $('#view').innerHTML = tabs + `<section class="card"><h2>受験校 <small>${rows.length}校</small></h2>${rows.length ? rows.map(x => `<div class="row"><div><b>${esc(x[3])}</b> ${esc(x[4] || '')} ${esc(x[5] || '')}<br><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}</span></div><div style="text-align:right">${x[16] ? `<span class="badge ${x[16] === '安全校' ? 'ok' : x[16] === '目標校' ? 'warn' : ''}">${esc(x[16])}</span>` : ''}<br><span class="muted">${esc(x[20] || '')}</span></div></div>`).join('') : '<p class="muted">受験校リストが空です。「Explore」の提案から採用するか、シートに入力してください。</p>'}</section>`;
     return;
   }
   const y = st.data.yoko;
-  if (!y.length) { $('#view').innerHTML = tabs + `<section class="card"><p class="muted">要項データはまだありません。「発見」から「この大学を調べて」と依頼すると、Claudeが公式の最新要項から出典付きで登録します。</p></section>`; return; }
+  if (!y.length) { $('#view').innerHTML = tabs + `<section class="card"><p class="muted">要項データはまだありません。「Explore」から「この大学を調べて」と依頼すると、Claudeが公式の最新要項から出典付きで登録します。</p></section>`; return; }
   const kOf = r => [r.univ, r.fac, r.dep, r.way].join('｜');
   const cols = []; const seen = new Map();
   y.forEach(r => { const k = kOf(r); if (!seen.has(k)) { seen.set(k, { k, univ: r.univ, fac: r.fac, dep: r.dep, way: r.way, pdf: r.pdf, url: r.url, doc: r.doc, year: r.year, states: new Set() }); cols.push(seen.get(k)); } seen.get(k).states.add(r.state || '未照合'); });
   let sel = load('jn_cmp', []).filter(k => seen.has(k));
   const ORDER = ['出願期間', '試験日', '合格発表日', '入学手続締切日', '入学検定料', '試験科目・配点', '第1段階選抜'];
-  const items = [...new Set(y.map(r => r.item))].sort((a, b) => ((ORDER.indexOf(a) + 1) || 99) - ((ORDER.indexOf(b) + 1) || 99));
-  const univs = [...new Set(cols.map(c => c.univ))];
-  const picker = `<section class="card"><h2>比べる学部・方式を選ぶ <small>${sel.length}件選択中</small></h2>${univs.map(u => `<p style="margin:10px 0 6px;font-weight:600">${esc(u)}</p><div class="chips">${cols.filter(c => c.univ === u).map(c => `<button type="button" class="chip ${sel.includes(c.k) ? 'on' : ''}" data-ck="${esc(c.k)}">${esc(c.fac)}${c.way ? '・' + esc(c.way) : ''}</button>`).join('')}</div>`).join('')}${sel.length ? '<button type="button" class="plain" id="cmpClear">選択をすべて外す</button>' : ''}</section>`;
+  const items = [...new Set(y.map(r => r.item))].filter(it => it !== '必要科目（判定用）').sort((a, b) => ((ORDER.indexOf(a) + 1) || 99) - ((ORDER.indexOf(b) + 1) || 99));
+  const JUDGE = '必要科目（判定用）', FIELD_RE = { '法': /法/, '経済': /経済/, '商・経営': /商|経営/, '文': /文/, '社会': /社会/, '国際・外国語': /国際|外国語|グローバル/, '総合政策・情報': /政策|情報/, '教育': /教育/ };
+  const myFields = String(st.data.profile.志望系統 || '').split('、').filter(f => FIELD_RE[f]);
+  const mySubj = new Set(String((st.data.profile.共テ科目 || '') + '、' + (st.data.profile.受講科目 || '')).split('、').map(x => x.trim()).filter(Boolean));
+  cols.forEach(c => {
+    c.field = !myFields.length || myFields.some(f => FIELD_RE[f].test(c.fac + (c.dep || '')));
+    const j = y.find(r => kOf(r) === c.k && r.item === JUDGE); // 例）英語R＋英語L＋国語、歴史総合,日本史探究｜歴史総合,世界史探究（「、」で区切った各グループのどれか1つを満たせばよい）
+    c.subj = j ? String(j.val).split('、').every(g => g.split('｜').some(a => a.split('＋').every(t => mySubj.has(t.trim())))) : null;
+  });
+  const flt = localStorage.getItem('jn_cflt') || 'field';
+  const shown = cols.filter(c => flt === 'all' || (flt === 'field' ? c.field : c.subj));
+  const univs = [...new Set(shown.map(c => c.univ))];
+  const picker = `<section class="card"><h2>比べる学部・方式を選ぶ <small>${sel.length}件選択中</small></h2><div class="seg">${[['field', '志望系統'], ['subj', '科目で受験可'], ['all', 'すべて']].map(([k, l]) => `<button class="${flt === k ? 'on' : ''}" onclick="localStorage.setItem('jn_cflt','${k}');render()">${l}</button>`).join('')}</div>${!univs.length ? `<p class="muted">${flt === 'subj' ? '科目の判定データがある学部・方式から探します。まだ判定データがありません。' : '該当する学部・方式がありません。'}</p>` : ''}${univs.map(u => `<p style="margin:10px 0 6px;font-weight:600">${esc(u)}</p><div class="chips">${shown.filter(c => c.univ === u).map(c => `<button type="button" class="chip ${sel.includes(c.k) ? 'on' : ''}" data-ck="${esc(c.k)}">${esc(c.fac)}${c.way ? '・' + esc(c.way) : ''}${c.subj && !c.field ? ' <span class="badge find">科目で受験可</span>' : ''}</button>`).join('')}</div>`).join('')}${sel.length ? '<button type="button" class="plain" id="cmpClear">選択をすべて外す</button>' : ''}</section>`;
   const pageLink = (r) => { const n = String(r.page || '').match(/\d+/); const base = r.pdf || r.url; return r.page ? `<a href="${esc(base)}${r.pdf && n ? '#page=' + n[0] : ''}" target="_blank" rel="noopener">p.${esc(r.page)}</a>` : ''; };
   const cell = (c, it) => y.filter(r => kOf(r) === c.k && r.item === it).map(r => {
     const old = r.year && !String(r.year).includes(CFG.TARGET_YEAR);
     return `<div>${esc(r.val)}</div>${r.note ? `<div class="note">注：${esc(r.note)}</div>` : ''}<div class="src">${pageLink(r)}${old ? ' <span class="badge bad">' + esc(r.year) + '（旧年度）</span>' : (r.state && r.state !== '照合済' && r.state !== '未照合') ? ' <span class="badge warn">' + esc(r.state) + '</span>' : ''}</div>`;
   }).join('<hr>') || '<span class="muted">—</span>';
   const chosen = sel.map(k => seen.get(k));
-  const head = c => `<th><div>${esc(c.univ)}</div><div>${esc(c.fac)} ${esc(c.dep || '')}</div><div class="badge">${esc(c.way || '')}</div><div style="margin-top:6px;display:flex;flex-direction:column;gap:4px">${c.pdf ? `<a class="btn" style="padding:6px 8px;font-size:12px;text-align:center;text-decoration:none" href="${esc(c.pdf)}" target="_blank" rel="noopener">要項PDFを開く</a>` : ''}${c.url && c.url !== c.pdf ? `<a class="btn ghost" style="padding:6px 8px;font-size:12px;text-align:center;text-decoration:none" href="${esc(c.url)}" target="_blank" rel="noopener">公式ページ</a>` : ''}</div><div class="note">${esc(c.year || '')}年度・${esc([...c.states].join('/'))}</div></th>`;
+  const regd = k => st.data.schools.find(o => skey(o.x) === k);
+  const regBtn = c => { const o = regd(c.k); return o ? `<span class="badge ${isTent(o.x) ? 'gray' : 'ok'}" style="white-space:normal;margin-top:6px">受験校に登録済み（${isTent(o.x) ? '候補' : '決定'}）</span>` : viewer() ? `<button class="ghost" style="margin-top:6px;padding:6px 8px;font-size:12px;width:100%" data-sug="${esc(c.k)}">本人に提案</button>` : `<button class="ghost" style="margin-top:6px;padding:6px 8px;font-size:12px;width:100%" data-reg="${esc(c.k)}">受験校に追加</button>`; };
+  const head = c => `<th><div>${esc(c.univ)}</div><div>${esc(c.fac)} ${esc(c.dep || '')}</div><div class="badge">${esc(c.way || '')}</div><div style="margin-top:6px;display:flex;flex-direction:column;gap:4px">${c.pdf ? `<a class="btn" style="padding:6px 8px;font-size:12px;text-align:center;text-decoration:none" href="${esc(c.pdf)}" target="_blank" rel="noopener">要項PDFを開く</a>` : ''}${c.url && c.url !== c.pdf ? `<a class="btn ghost" style="padding:6px 8px;font-size:12px;text-align:center;text-decoration:none" href="${esc(c.url)}" target="_blank" rel="noopener">公式ページ</a>` : ''}</div><div class="note">${esc(c.year || '')}年度・${esc([...c.states].join('/'))}</div>${regBtn(c)}</th>`;
   const table = chosen.length ? `<section class="card"><h2>比較 <small>${CFG.TARGET_YEAR}年度 公式要項から転載</small></h2><div class="tbl"><table><tr><th>項目</th>${chosen.map(head).join('')}</tr>${items.map(it => `<tr><th>${esc(it)}</th>${chosen.map(c => `<td>${cell(c, it)}</td>`).join('')}</tr>`).join('')}</table></div><p class="muted">「p.○」を押すと要項PDFの該当ページを開きます。出願前には必ず要項の原文で確認してください。</p></section>` : `<section class="card"><p class="muted" style="margin:0">上で学部・方式を選ぶと、ここに横並びで表示されます。</p></section>`;
-  $('#view').innerHTML = tabs + table + picker;
+  const rk = st.regKey && seen.get(st.regKey), rs = st.regDraft ||= { state: '検討中', pos: '' };
+  const regSheet = rk ? `<div class="sheet-bg" onclick="if(event.target===this){st.regKey=null;render()}"><section class="card sheet"><h2>${esc(rk.univ)} ${esc(rk.fac)} ${esc(rk.dep || '')} ${esc(rk.way || '')}<small>受験校に追加</small></h2>
+    ${[['検討中', '候補（仮）', 'カレンダーに点線で表示。あとで決定にできます'], ['確定', '決定', '手続きチェックが始まり、Googleカレンダーにも反映されます']].map(([v, l, d]) => `<button class="opt ${rs.state === v ? 'on' : ''}" onclick="st.regDraft.state='${v}';render()"><i></i><span><b>${l}</b><br><span class="muted">${d}</span></span></button>`).join('')}
+    <label>位置づけ（任意）</label><div class="chips">${['挑戦校', '目標校', '実力相応校', '安全校'].map(p => `<button class="chip ${rs.pos === p ? 'on' : ''}" onclick="st.regDraft.pos=st.regDraft.pos==='${p}'?'':'${p}';render()">${p}</button>`).join('')}</div>
+    <p class="muted">試験日・出願締切・合格発表・手続締切は、要項データから読み取れた分を記入します。</p>
+    <button style="width:100%;margin-top:4px" onclick="addSchool()">追加する</button><button class="plain" style="width:100%" onclick="st.regKey=null;render()">やめる</button></section></div>` : '';
+  const sk = st.sugKey && seen.get(st.sugKey);
+  const sugSheet = sk ? `<div class="sheet-bg" onclick="if(event.target===this){st.sugKey=null;render()}"><section class="card sheet"><h2>${esc(sk.univ)} ${esc(sk.fac)} ${esc(sk.dep || '')} ${esc(sk.way || '')}<small>本人に提案</small></h2>
+    <label for="sugMemo">本人へのひとこと（任意）</label><input id="sugMemo" placeholder="例）日本史で受けられるので一度見てみて">
+    <p class="muted">本人の「Explore」に「保護者から」として届きます。追加するかどうかは本人が決めます。</p>
+    <button style="width:100%;margin-top:4px" onclick="sendSuggest()">本人に提案する</button><button class="plain" style="width:100%" onclick="st.sugKey=null;render()">やめる</button></section></div>` : '';
+  $('#view').innerHTML = tabs + table + picker + regSheet + sugSheet;
+  $('#view').querySelectorAll('[data-sug]').forEach(b => b.onclick = () => { st.sugKey = b.dataset.sug; render(); });
+  $('#view').querySelectorAll('[data-reg]').forEach(b => b.onclick = () => { st.regKey = b.dataset.reg; st.regDraft = { state: '検討中', pos: '' }; render(); });
   $('#view').querySelectorAll('.chip[data-ck]').forEach(b => b.onclick = () => { const k = b.dataset.ck, i = sel.indexOf(k); i < 0 ? sel.push(k) : sel.splice(i, 1); save('jn_cmp', sel); render(); });
   const cl = $('#cmpClear'); if (cl) cl.onclick = () => { save('jn_cmp', []); render(); };
 }
+function yDate(v, last) { // 要項の日付表記（2027-02-14／2/14／2月14日 など）→ 'YYYY-MM-DD'。期間は最後の日
+  const t = String(v || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248)), all = [];
+  t.replace(/(?:(\d{4})[\/\-.年])?(\d{1,2})[\/月](\d{1,2})日?/g, (m, y, mo, d) => { all.push([y, +mo, +d]); return m; });
+  if (!all.length) return '';
+  const [y, mo, d] = last ? all[all.length - 1] : all[0]; if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+  const Y = y ? +y : (mo >= 4 ? +CFG.TARGET_YEAR - 1 : +CFG.TARGET_YEAR);
+  return `${Y}-${pad(mo)}-${pad(d)}`;
+}
+function sendSuggest() {
+  const [univ, fac, dep, way] = st.sugKey.split('｜'), memo = $('#sugMemo').value.trim();
+  enqueue({ type: 'suggest', p: { univ, fac: fac || '', dep: dep || '', way: way || '', why: '【保護者から】' + (memo || '要項比較から提案') }, target: 'Claude提案', summary: `保護者から ${univ} ${fac || ''} ${way || ''} を提案` });
+  st.sugKey = null; render(); toast('本人に提案しました');
+}
+function addSchool() {
+  const [univ, fac, dep, way] = st.regKey.split('｜'), y = st.data.yoko.filter(r => [r.univ, r.fac, r.dep, r.way].join('｜') === st.regKey);
+  const val = (item, last) => yDate((y.find(r => r.item === item) || {}).val, last);
+  const kubun = /共通テスト利用|共テ/.test(way || '') ? '共テ利用' : /一般/.test(way || '') ? '一般' : '';
+  const s = { univ, fac: fac || '', dep: dep || '', way: way || '', kubun, exam: val('試験日'), apply: val('出願期間', true), ann: val('合格発表日'), proc: val('入学手続締切日'), state: st.regDraft.state, pos: st.regDraft.pos };
+  enqueue({ type: 'addSchool', s, target: '受験校リスト', summary: `${univ} ${fac || ''} ${way || ''} を${s.state === '確定' ? '決定' : '候補'}で追加` });
+  st.regKey = null; render(); toast(`受験校に「${s.state === '確定' ? '決定' : '候補'}」で追加しました`);
+}
 function renderFind() {
-  header('発見', examCount());
+  header(TAB_TITLE.find, examCount());
   const ps = st.data.proposals.slice().reverse();
   $('#view').innerHTML = `<section class="card"><h2>Claudeからの提案 <small>${ps.filter(p => p.state === '未確認').length}件 未確認</small></h2>
-  ${ps.length ? ps.map(p => `<div class="row" style="align-items:flex-start"><div style="flex:1"><b>${esc(p.univ)}</b> ${esc(p.fac)} ${esc(p.dep)} <span class="badge">${esc(p.way)}</span><p style="margin:6px 0">${esc(p.why)}</p>${p.url ? `<a class="src" href="${esc(p.url)}" target="_blank" rel="noopener">公式の出典を開く</a>` : ''}</div>
-    <div style="display:flex;flex-direction:column;gap:6px">${p.state === '未確認' ? `<button onclick="answer(${p.row},'採用')">採用</button><button class="ghost" onclick="answer(${p.row},'見送り')">見送り</button>` : `<span class="badge ${p.state === '採用' ? 'ok' : 'gray'}">${esc(p.state)}</span>`}</div></div>`).join('') : '<p class="muted">登録した科目・志望系統をもとに、Claudeが条件に合う大学・方式を探して出典付きで提案します。届くとここに表示されます。</p>'}</section>
-  <section class="card"><h2>Claudeに調べてもらう</h2><p class="muted" style="margin-top:0">気になる大学を書いて送ると、Claudeが2027年度の公式要項を調べて「戦略 › 要項比較」で選べるようにします（通常1日以内）。</p>
+  ${ps.length ? ps.map(p => { const fromP = String(p.why || '').startsWith('【保護者から】'); return `<div class="row" style="align-items:flex-start"><div style="flex:1"><b>${esc(p.univ)}</b> ${esc(p.fac)} ${esc(p.dep)} <span class="badge">${esc(p.way)}</span>${fromP ? ' <span class="badge pmb">保護者から</span>' : ''}<p style="margin:6px 0">${esc(fromP ? String(p.why).slice(7) : p.why)}</p>${p.url ? `<a class="src" href="${esc(p.url)}" target="_blank" rel="noopener">公式の出典を開く</a>` : ''}</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${p.state === '未確認' && !viewer() && p.row ? `<button onclick="answer(${p.row},'採用')">採用</button><button class="ghost" onclick="answer(${p.row},'見送り')">見送り</button>` : `<span class="badge ${p.state === '採用' ? 'ok' : 'gray'}">${esc(p.state)}</span>`}</div></div>`; }).join('') : '<p class="muted">登録した科目・志望系統をもとに、Claudeが条件に合う大学・方式を探して出典付きで提案します。届くとここに表示されます。</p>'}</section>
+  <section class="card"><h2>Claudeに調べてもらう</h2><p class="muted" style="margin-top:0">気になる大学を書いて送ると、Claudeが2027年度の公式要項を調べて「Plan › 要項比較」で選べるようにします（通常1日以内）。</p>
     <label>大学名</label><input id="rqU" placeholder="例）○○大学">
     <label>学部・方式（わかれば）</label><input id="rqF" placeholder="例）法学部 一般選抜">
     <label>知りたいこと・メモ（任意）</label><input id="rqM" placeholder="例）日本史で受けられる方式があるか">
@@ -658,105 +820,231 @@ function bindFind() {
 }
 function answer(row, state) { const p = st.data.proposals.find(p => p.row === row); enqueue({ type: 'proposal', row, state, p, target: 'Claude提案', summary: `${p.univ} ${p.fac} ${p.way} を${state}` }); toast(state === '採用' ? '受験校リストに「検討中」で追加します' : '見送りにしました'); }
 
-/* 集中：勉強時間の記録・模試タイマー・集中音 */
+/* Focus：勉強時間の記録（カウントアップ／目標時間）・集中モード・模試タイマー・集中音 */
 function session() { return load('jn_run', null); }
+const runElapsed = r => r ? ((r.pAt || Date.now()) - r.t - (r.paused || 0)) : 0; // 一時停止を除いた経過ms
+let focusMode = localStorage.getItem('jn_fmode') || 'up', focusGoal = +(localStorage.getItem('jn_fgoal') || 60);
 function renderFocus() {
-  header('集中', examCount());
+  header(TAB_TITLE.focus, examCount());
   const run = session(), ex = load(LS.exam, null);
   const subs = (st.data.profile.受講科目 || SUBJECTS.join('、')).split('、').filter(Boolean);
+  const goals = [25, 45, 60, 90], free = !goals.includes(focusGoal);
+  const mine = st.priv.presets || [];
   $('#view').innerHTML = `
   <section class="card"><h2>勉強時間の記録</h2>
-    ${run ? `<p class="muted" style="text-align:center;margin:0">${esc(run.subj)}</p><div class="big" id="sw">--:--</div><p class="muted" id="live" style="text-align:center;margin:0 0 10px"></p><button style="width:100%" onclick="stopStudy()">終了して記録</button><button class="plain" style="width:100%" onclick="localStorage.removeItem('jn_run');render()">取り消す</button>`
-    : `<label>科目</label><select id="subj">${subs.map(s => `<option>${esc(s)}</option>`).join('')}</select><button style="width:100%;margin-top:12px" onclick="startStudy()">スタート</button>`}
-    <p class="muted">アプリを閉じても計測は続きます。終了時にシートの「勉強記録」へ保存します。</p></section>
-  <section class="card"><h2>模試タイマー <small>共通テストの試験時間</small></h2>
-    ${ex ? `<p class="muted" style="text-align:center;margin:0">${esc(ex.name)}</p><div class="big" id="cd">--:--</div><button class="ghost" style="width:100%" onclick="endExam()">終了</button>`
-    : `<div class="grid2">${MOSHI.map(([n, m]) => `<button class="ghost" onclick="startExam('${n}',${m})">${n}<br><small>${m}分</small></button>`).join('')}</div>`}</section>
-  <section class="card"><h2>集中音</h2><div class="chips">${NOISES.map(([n, k]) => `<button class="chip ${st.noise === k ? 'on' : ''}" onclick="toggleNoise('${k}')">${n}ノイズ</button>`).join('')}</div>
-    <p class="muted">端末内で生成した音を再生します（通信量なし）。他のアプリに切り替えても再生を続けます。</p></section>
-  <section class="card"><h2>今日 <small>${hmStr(todayMin())} ／ 目標 ${hmStr(goalMin())}</small></h2><div class="bar"><i style="width:${Math.min(100, todayMin() / goalMin() * 100)}%"></i></div>
+    ${run ? `<p class="muted" style="text-align:center;margin:0">${esc(run.subj)}${run.goal ? `・目標 ${run.goal}分` : ''}${run.pAt ? '・一時停止中' : ''}</p><div class="big" id="sw">--:--</div><p class="muted" id="live" style="text-align:center;margin:0 0 10px"></p>
+      <button style="width:100%" onclick="openFocus()">集中モードで表示</button>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="ghost" style="flex:1" onclick="pauseStudy()">${run.pAt ? '再開' : '一時停止'}</button><button class="ghost" style="flex:1" onclick="stopStudy()">終了して記録</button></div>
+      <button class="plain" style="width:100%" onclick="cancelStudy()">取り消す</button>`
+    : `<div class="seg">${[['up', 'カウントアップ'], ['down', '目標時間']].map(([k, l]) => `<button class="${focusMode === k ? 'on' : ''}" onclick="focusMode='${k}';localStorage.setItem('jn_fmode','${k}');render()">${l}</button>`).join('')}</div>
+      <label>科目</label><select id="subj">${subs.map(s => `<option>${esc(s)}</option>`).join('')}</select>
+      ${focusMode === 'down' ? `<label>時間</label><div class="chips">${goals.map(g => `<button class="chip ${focusGoal === g ? 'on' : ''}" onclick="setGoal(${g})">${g}分</button>`).join('')}<span class="chip ${free ? 'on' : ''}" style="display:flex;align-items:center;gap:4px;padding:4px 10px"><input type="number" inputmode="numeric" min="1" max="300" value="${free ? focusGoal : ''}" placeholder="自由" aria-label="時間（分）" style="width:64px;padding:4px 6px;border:0;background:transparent;color:inherit" onchange="setGoal(+this.value)">分</span></div>` : ''}
+      <label>集中モードの背景</label><div class="scenes">${Object.keys(SCENES).map(k => `<button type="button" class="${sceneKey() === k ? 'on' : ''}" onclick="setScene('${k}')" aria-label="${SCENES[k][0]}">${sceneSvg(k)}<span>${SCENES[k][0]}</span></button>`).join('')}<button type="button" class="own ${sceneKey() === 'own' ? 'on' : ''}" onclick="pickPhoto()" aria-label="自分の写真">${ownPhoto() ? `<img src="${ownPhoto()}" alt=""><span>自分の写真</span>` : '<em>＋自分の写真</em>'}</button></div>
+      <input type="file" id="ownPhoto" accept="image/*" style="display:none" onchange="setPhoto(this.files[0])">
+      <button style="width:100%;margin-top:12px" onclick="startStudy()">スタート</button>`}
+    <p class="muted">アプリを閉じても計測は続きます。記録は自分だけの保存領域に保存し、家族には「共有する範囲」で選んだ分だけが見えます。</p></section>
+  <section class="card"><h2>模試タイマー <button class="plain" style="font-size:14px;font-weight:700" onclick="toggleExForm()">＋追加</button></h2>
+    ${ex ? `<p class="muted" style="text-align:center;margin:0">${esc(ex.name)}（${ex.m}分）</p><div class="big" id="cd">--:--</div><button class="ghost" style="width:100%" onclick="endExam()">終了</button>` : `
+    <div id="exForm" style="display:${st.exForm ? 'block' : 'none'};margin-bottom:10px">
+      <label for="exName">タイトル</label><input id="exName" placeholder="例）明治 世界史 60分演習" value="${esc(st.exEdit != null ? mine[st.exEdit]?.name || '' : '')}">
+      <label for="exMin">時間（分）</label><input id="exMin" type="number" inputmode="numeric" min="1" max="300" value="${st.exEdit != null ? mine[st.exEdit]?.min || 60 : 60}">
+      <div style="display:flex;gap:8px;margin-top:10px"><button style="flex:1" onclick="savePreset()">${st.exEdit != null ? '保存' : '登録'}</button><button class="ghost" onclick="oncePreset()">今回だけ使う</button>${st.exEdit != null ? `<button class="ghost" onclick="delPreset()">削除</button>` : ''}</div></div>
+    ${mine.length ? `<p class="muted" style="margin:0 0 6px">自分で登録（長押しで編集）</p><div class="grid2">${mine.map((p, i) => `<button class="ghost preset" data-pi="${i}">${esc(p.name)}<br><small>${p.min}分</small></button>`).join('')}</div>` : ''}
+    ${st.priv.hideKyotsu ? '' : `<p class="muted" style="margin:10px 0 6px">共通テスト</p><div class="grid2">${MOSHI.map(([n, m]) => `<button class="ghost" onclick="startExam('${n}',${m})">${n}<br><small>${m}分</small></button>`).join('')}</div>`}
+    <button class="plain" style="width:100%;margin-top:4px" onclick="st.priv.hideKyotsu=!st.priv.hideKyotsu;st.priv.presetsAt=nowStr();privChanged();render()">共通テストの初期セットを${st.priv.hideKyotsu ? '表示' : '隠す'}</button>`}</section>
+  <section class="card"><h2>集中音</h2><div class="snd">${NOISES.map(([n, k]) => `<button class="${st.noise === k ? 'on' : ''}" onclick="toggleNoise('${k}')"><svg viewBox="0 0 24 24" aria-hidden="true">${NOISE_IC[k]}</svg>${n}</button>`).join('')}</div>
+    <div class="vol"><span class="muted">音量</span><input type="range" min="0" max="100" value="${noiseVol()}" aria-label="音量" oninput="setVol(this.value)"></div>
+    <label>自動で止める</label><div class="chips">${[0, 30, 60, 90].map(m => `<button class="chip ${noiseSleep === m ? 'on' : ''}" onclick="setSleep(${m})">${m ? m + '分' : 'しない'}</button>`).join('')}</div>
+    <p class="muted">アプリ内で作った音です（通信・広告なし）。ホーム画面のアプリでは、画面ロック後に止まることがあります。</p>
+    <button class="ghost" style="width:100%" onclick="st.iosHow=!st.iosHow;render()">iPhoneの環境音を使う</button>
+    ${st.iosHow ? `<ol class="muted" style="margin:10px 0 0;padding-left:1.3em;line-height:1.7"><li>設定 › アクセシビリティ › オーディオとビジュアル › バックグラウンドサウンド で音を選ぶ</li><li>設定 › コントロールセンター に「聴覚」を追加</li><li>以後は画面右上から下へスワイプし、耳のアイコンでオン／オフ</li></ol>` : ''}</section>
+  ${viewer() ? '' : `<section class="card"><h2>今日 <small>${hmStr(todayMin())} ／ 目標 ${hmStr(goalMin())}</small></h2><div class="bar"><i style="width:${Math.min(100, todayMin() / goalMin() * 100)}%"></i></div>
     <p class="muted" style="margin:8px 0 0">${remainText(todayMin(), goalMin())}</p>
-    <details><summary class="muted">記録の一覧（直近10件）</summary>${st.data.study.slice(-10).reverse().map(s => `<div class="row"><div>${esc(s.subj)} <span class="muted">${esc(s.kind)}</span></div><span>${md(new Date(dkey(s) + 'T00:00:00'))} ${s.min}分</span></div>`).join('') || '<p class="muted">まだ記録がありません。</p>'}</details></section>`;
+    <details><summary class="muted">記録の一覧（直近10件）</summary>${myStudy().slice(-10).reverse().map(s => `<div class="row"><div>${esc(s.subj)} <span class="muted">${esc(s.kind)}</span></div><span>${md(new Date(dkey(s) + 'T00:00:00'))} ${s.min}分</span></div>`).join('') || '<p class="muted">まだ記録がありません。</p>'}</details></section>`}`;
+  $('#view').querySelectorAll('.preset[data-pi]').forEach(b => { let h; const i = +b.dataset.pi;
+    b.onpointerdown = () => { h = setTimeout(() => { h = null; st.exEdit = i; st.exForm = true; render(); }, 600); };
+    b.onpointerup = () => { if (h) { clearTimeout(h); const p = st.priv.presets[i]; startExam(p.name, p.min); } };
+    b.onpointerleave = () => clearTimeout(h); b.oncontextmenu = e => e.preventDefault(); });
   tick();
 }
-function startStudy() { save('jn_run', { subj: $('#subj').value, t: Date.now() }); wake(true); render(); }
-function stopStudy() {
+function setGoal(m) { if (!(m > 0)) return; focusGoal = Math.min(300, Math.round(m)); localStorage.setItem('jn_fgoal', focusGoal); render(); }
+function startStudy() { save('jn_run', { subj: $('#subj').value, t: Date.now(), paused: 0, goal: focusMode === 'down' ? focusGoal : null }); wake(true); openFocus(); render(); }
+function pauseStudy() { const r = session(); if (!r) return; if (r.pAt) { r.paused += Date.now() - r.pAt; r.pAt = null; } else r.pAt = Date.now(); save('jn_run', r); render(); drawFocus(); }
+function cancelStudy() { localStorage.removeItem('jn_run'); closeFocus(); wake(false); render(); }
+function stopStudy(done) {
   const run = session(); if (!run) return;
-  const min = Math.round((Date.now() - run.t) / 6e4); localStorage.removeItem('jn_run'); wake(false);
+  let min = Math.round(runElapsed(run) / 6e4); if (run.goal) min = Math.min(min, run.goal);
+  localStorage.removeItem('jn_run'); wake(false); closeFocus();
+  if (done) chime();
   if (min < 1) { toast('1分未満のため記録しませんでした'); return render(); }
   const s = new Date(run.t);
-  enqueue({ type: 'study', rec: { id: uid(), date: ymd(s), start: hm(s), min, subj: run.subj, kind: '学習', memo: '' }, target: '勉強記録', summary: `${run.subj} ${min}分` });
-  toast(`${run.subj} ${min}分を記録しました。${remainText(todayMin(), goalMin())}`);
+  st.priv.study.push({ id: uid(), date: ymd(s), start: hm(s), min, subj: run.subj, kind: run.goal ? '学習（目標時間）' : '学習', memo: '', dev: device() });
+  privChanged(); render();
+  toast(`${done ? '目標時間です。' : ''}${run.subj} ${min}分を記録しました。${remainText(todayMin(), goalMin())}`);
 }
+/* 模試タイマーの登録（自分だけの記録） */
+function toggleExForm() { st.exForm = !st.exForm; st.exEdit = null; render(); }
+function exInput() { const name = $('#exName').value.trim(), min = Math.round(+$('#exMin').value); if (!(min > 0 && min <= 300)) { toast('時間は1〜300分で入れてください'); return null; } return { name, min }; }
+function savePreset() { const p = exInput(); if (!p) return; if (!p.name) { toast('タイトルを入れてください'); return; } const a = st.priv.presets ||= []; if (st.exEdit != null) a[st.exEdit] = { ...a[st.exEdit], ...p }; else a.push({ id: uid(), ...p }); st.priv.presetsAt = nowStr(); st.exForm = false; st.exEdit = null; privChanged(); render(); toast('登録しました'); }
+function delPreset() { st.priv.presets.splice(st.exEdit, 1); st.priv.presetsAt = nowStr(); st.exForm = false; st.exEdit = null; privChanged(); render(); }
+function oncePreset() { const p = exInput(); if (!p) return; st.exForm = false; st.exEdit = null; startExam(p.name || '演習', p.min); }
 function startExam(name, m) { save(LS.exam, { name, end: Date.now() + m * 6e4, m }); wake(true); render(); }
 function endExam(done) {
   const ex = load(LS.exam, null); localStorage.removeItem(LS.exam); wake(false);
-  if (ex && done) { beep(); enqueue({ type: 'study', rec: { id: uid(), date: ymd(new Date()), start: hm(new Date(ex.end - ex.m * 6e4)), min: ex.m, subj: ex.name, kind: '模試演習', memo: '' }, target: '勉強記録', summary: `模試 ${ex.name}` }); toast('時間です。模試演習として記録しました'); }
+  if (ex && done) { beep(); st.priv.study.push({ id: uid(), date: ymd(new Date()), start: hm(new Date(ex.end - ex.m * 6e4)), min: ex.m, subj: ex.name, kind: '模試演習', memo: '', dev: device() }); privChanged(); toast('時間です。模試演習として記録しました'); }
   render();
 }
+const fmt = ms => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ':' : ''}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
 let tickH;
 function tick() {
   clearTimeout(tickH);
   const run = session(), ex = load(LS.exam, null);
-  const f = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ':' : ''}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
-  if (run && $('#sw')) { $('#sw').textContent = f(Date.now() - run.t); const d = todayMin() + Math.floor((Date.now() - run.t) / 6e4); if ($('#live')) { const c = climb(st.data.study.reduce((a, s) => a + s.min, 0) + Math.floor((Date.now() - run.t) / 6e4)); $('#live').textContent = `今日 ${hmStr(d)}・${remainText(d, goalMin())}` + (localStorage.getItem('jn_mtn') === '1' ? `｜${c.name} ${c.stage}合目（次まで${hmStr(Math.max(1, Math.ceil(c.toStage)))}）` : ''); } }
-  if (ex && $('#cd')) { const left = ex.end - Date.now(); $('#cd').textContent = f(left); if (left <= 0) return endExam(true); }
-  if ((run || ex) && st.tab === 'focus') tickH = setTimeout(tick, 500);
+  if (run) {
+    const e = runElapsed(run);
+    if (run.goal && e >= run.goal * 6e4) return stopStudy(true);
+    if ($('#sw')) $('#sw').textContent = run.goal ? fmt(run.goal * 6e4 - e) : fmt(e);
+    const d = todayMin() + Math.floor(e / 6e4);
+    if ($('#live')) { const c = climb(myStudy().reduce((a, s) => a + s.min, 0) + Math.floor(e / 6e4)); $('#live').textContent = `今日 ${hmStr(d)}・${remainText(d, goalMin())}` + (localStorage.getItem('jn_mtn') === '1' ? `｜${c.name} ${c.stage}合目` : ''); }
+    drawFocus();
+  }
+  if (ex && $('#cd')) { const left = ex.end - Date.now(); $('#cd').textContent = fmt(left); if (left <= 0) return endExam(true); }
+  if ((run || ex) && (st.tab === 'focus' || st.focusOn)) tickH = setTimeout(tick, 250);
 }
 let wl;
 async function wake(on) { try { if (on && navigator.wakeLock) wl = await navigator.wakeLock.request('screen'); else if (wl) { wl.release(); wl = null; } } catch { } }
 function beep() { try { const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.setValueAtTime(.3, c.currentTime); o.start(); o.stop(c.currentTime + 1.2); } catch { } navigator.vibrate?.(800); }
-function noiseWav(kind) { // 30秒のノイズをWAVで生成し、<audio loop>で再生（iOSでもバックグラウンド再生しやすい方式）
-  const sr = 22050, n = sr * 30, x = new Float32Array(n); let b = 0, b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+function chime() { try { const c = new AudioContext(); [660, 880].forEach((f, i) => { const o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(c.destination); const t = c.currentTime + i * .35; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.25, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + 1.6); o.start(t); o.stop(t + 1.7); }); } catch { } navigator.vibrate?.(300); }
+
+/* 集中モード（全画面）：背景・大きな数字・小さな時刻・12時起点の輪
+   カウントアップ＝時計回りに増える（1周60分）／目標時間＝設定時間を1周として満タンから反時計回りに減る */
+const SCENES = {
+  night: ['夜の山', '<defs><linearGradient id="sc1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1330"/><stop offset=".7" stop-color="#2b3a6b"/><stop offset="1" stop-color="#5a5f8a"/></linearGradient></defs><rect width="400" height="800" fill="url(#sc1)"/><g fill="#fff">' + Array.from({ length: 60 }, (_, i) => `<circle cx="${(i * 67) % 400}" cy="${(i * 131) % 420}" r="${i % 5 ? .8 : 1.4}" opacity="${.4 + (i % 3) * .2}"/>`).join('') + '</g><circle cx="300" cy="150" r="26" fill="#f4f1e4" opacity=".9"/><path d="M0 560L90 470 150 520 240 410 320 500 400 450V800H0z" fill="#1c2547"/><path d="M0 640L70 590 160 630 260 560 340 610 400 590V800H0z" fill="#121a36"/><path d="M0 720L120 680 220 710 320 670 400 690V800H0z" fill="#0a1026"/>'],
+  dawn: ['朝の湖', '<defs><linearGradient id="sc2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7f8fb8"/><stop offset=".45" stop-color="#e9b9a0"/><stop offset=".55" stop-color="#f3d2b3"/><stop offset="1" stop-color="#6d7fa6"/></linearGradient></defs><rect width="400" height="800" fill="url(#sc2)"/><circle cx="200" cy="420" r="38" fill="#fff4e0" opacity=".85"/><path d="M0 430L80 380 150 410 230 350 300 400 400 370V450H0z" fill="#5d6587"/><rect y="450" width="400" height="350" fill="#7d8fb5" opacity=".75"/><g stroke="#fff" opacity=".35">' + Array.from({ length: 14 }, (_, i) => `<line x1="${150 + (i % 3) * 15}" x2="${250 - (i % 4) * 12}" y1="${470 + i * 16}" y2="${470 + i * 16}"/>`).join('') + '</g>'],
+  rain: ['雨の窓', '<defs><linearGradient id="sc3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2d3b45"/><stop offset="1" stop-color="#4e6170"/></linearGradient><filter id="scb"><feGaussianBlur stdDeviation="14"/></filter></defs><rect width="400" height="800" fill="url(#sc3)"/><g filter="url(#scb)"><circle cx="90" cy="520" r="40" fill="#e8b46a" opacity=".55"/><circle cx="300" cy="460" r="30" fill="#f2d28c" opacity=".45"/><circle cx="220" cy="600" r="50" fill="#9fb7c9" opacity=".35"/><rect x="0" y="640" width="400" height="160" fill="#1c262e"/></g><g fill="#dfe9f2" opacity=".5">' + Array.from({ length: 70 }, (_, i) => `<ellipse cx="${(i * 53) % 400}" cy="${(i * 97) % 800}" rx="${1 + i % 3}" ry="${1.6 + i % 4}"/>`).join('') + '</g>'],
+  forest: ['森', '<defs><linearGradient id="sc4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfe0cf"/><stop offset="1" stop-color="#4c6b55"/></linearGradient></defs><rect width="400" height="800" fill="url(#sc4)"/>' + [['#7d9b84', .6, 520], ['#4f7059', .8, 600], ['#2c4636', 1, 700]].map(([c, s, y]) => `<g fill="${c}">` + Array.from({ length: 7 }, (_, i) => { const x = i * 66 - 20 + (y % 40); return `<path d="M${x} ${y}l${30 * s} ${-170 * s} ${30 * s} ${170 * s}z"/><rect x="${x + 27 * s}" y="${y}" width="${6 * s}" height="200"/>`; }).join('') + '</g>').join('')],
+  plain: ['無地', '<rect width="400" height="800" fill="#16181d"/><circle cx="200" cy="360" r="260" fill="#232733"/>']
+};
+const sceneKey = () => localStorage.getItem('jn_scene') || 'night';
+const ownPhoto = () => localStorage.getItem('jn_photo');
+const sceneSvg = k => `<svg viewBox="0 0 400 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${SCENES[k][1]}</svg>`;
+function setScene(k) { localStorage.setItem('jn_scene', k); render(); }
+function pickPhoto() { if (ownPhoto()) { setScene('own'); return; } $('#ownPhoto').click(); }
+function setPhoto(f) { // 端末内だけに保存（縮小して保存）
+  if (!f) return; const img = new Image(), u = URL.createObjectURL(f);
+  img.onload = () => { const k = Math.min(1, 1200 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    try { localStorage.setItem('jn_photo', c.toDataURL('image/jpeg', .8)); localStorage.setItem('jn_scene', 'own'); } catch { toast('写真が大きすぎて保存できませんでした'); } URL.revokeObjectURL(u); render(); };
+  img.src = u;
+}
+function openFocus() {
+  const run = session(); if (!run) return;
+  let f = $('#focusView');
+  if (!f) { f = document.createElement('div'); f.id = 'focusView'; document.body.appendChild(f); }
+  const k = sceneKey(), bg = k === 'own' && ownPhoto() ? `<img src="${ownPhoto()}" alt="">` : sceneSvg(k === 'own' ? 'night' : k);
+  f.innerHTML = `<div class="fbg">${bg}</div><div class="fshade"></div><div class="fclock" id="fClock"></div>
+    <div class="fmid"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="92" fill="none" stroke="#ffffff2a" stroke-width="3"/><circle id="fArc" cx="100" cy="100" r="92" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" transform="rotate(-90 100 100)"/><circle id="fDot" r="5" fill="#fff"/></svg>
+    <div class="fnum"><b id="fNum"></b><span id="fSub"></span></div></div>
+    <div class="fctl"><button onclick="pauseStudy()" id="fPause"></button><button onclick="stopStudy()">終了して記録</button><button onclick="closeFocus()">閉じる</button></div>`;
+  f.className = 'on'; st.focusOn = true; quietLater();
+  f.onclick = e => { if (!e.target.closest('button')) { f.classList.remove('quiet'); quietLater(); } };
+  document.documentElement.requestFullscreen?.().catch(() => { });
+  drawFocus(); tick();
+}
+let quietH; function quietLater() { clearTimeout(quietH); quietH = setTimeout(() => $('#focusView')?.classList.add('quiet'), 3000); }
+function closeFocus() { const f = $('#focusView'); if (f) f.className = ''; st.focusOn = false; if (document.fullscreenElement) document.exitFullscreen?.().catch(() => { }); }
+function drawFocus() {
+  const run = session(); if (!st.focusOn || !run || !$('#fArc')) return;
+  const C = 2 * Math.PI * 92, e = runElapsed(run) / 1000, now = new Date();
+  let frac, disp;
+  if (run.goal) { const tot = run.goal * 60; disp = Math.max(0, tot - e); frac = disp / tot; } // 満タンから、先端が反時計回りに12時へ戻る
+  else { disp = e; frac = (e % 3600) / 3600; } // 12時から時計回りに増える（1周60分）
+  $('#fClock').textContent = hm(now);
+  const s = Math.round(disp); $('#fNum').textContent = (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60);
+  $('#fSub').textContent = `${run.subj}・${run.goal ? '残り' : '経過'}${run.pAt ? '（一時停止中）' : ''}`;
+  $('#fArc').setAttribute('stroke-dasharray', `${(frac * C).toFixed(2)} ${C.toFixed(2)}`);
+  const ang = -Math.PI / 2 + frac * 2 * Math.PI, d = $('#fDot'); d.setAttribute('cx', 100 + 92 * Math.cos(ang)); d.setAttribute('cy', 100 + 92 * Math.sin(ang)); d.style.display = frac > .002 ? '' : 'none';
+  $('#fPause').textContent = run.pAt ? '再開' : '一時停止';
+}
+
+/* 集中音：端末内で計算して作る（録音ファイル・通信・広告なし）。<audio loop>で再生 */
+function noiseWav(kind) {
+  const SR = 22050, n = SR * 24, x = new Float32Array(n); let b = 0, b0 = 0, b1 = 0, b2 = 0, lp = 0, lp2 = 0, hp = 0, pv = 0, e = 0, ef = 0;
   for (let i = 0; i < n; i++) {
-    const w = Math.random() * 2 - 1;
-    if (kind === 'white') x[i] = w * .25;
-    else if (kind === 'brown') { b = (b + .02 * w) / 1.02; x[i] = b * 3.2; }
-    else { b0 = .99886 * b0 + w * .0555179; b1 = .99332 * b1 + w * .0750759; b2 = .969 * b2 + w * .153852; b3 = .8665 * b3 + w * .3104856; b4 = .55 * b4 + w * .5329522; b5 = -.7616 * b5 - w * .016898; x[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362) * .06; b6 = w * .115926; }
+    const w = Math.random() * 2 - 1, t = i / SR; b = (b + .02 * w) / 1.02; b0 = .99765 * b0 + w * .099; b1 = .963 * b1 + w * .2965; b2 = .57 * b2 + w * 1.0527; const pk = (b0 + b1 + b2 + w * .1848) * .11;
+    if (kind === 'white') x[i] = w * .22; else if (kind === 'brown') x[i] = b * 3.2; else if (kind === 'pink') x[i] = pk * .6;
+    else if (kind === 'rain') { hp = .97 * (hp + w - pv); pv = w; lp = lp + .35 * (hp - lp); if (Math.random() < .0009) e = .5 + Math.random() * .6; e *= .9965; lp2 = lp2 + .5 * (w * e - lp2); x[i] = lp * .22 + pk * .18 + lp2 * .5; }
+    else if (kind === 'fire') { if (Math.random() < .00035) ef = .6 + Math.random() * .7; if (Math.random() < .004 && ef < .08) ef = .12 * Math.random(); ef *= .985; hp = .9 * (hp + w - pv); pv = w; x[i] = b * 2.2 * (.8 + .2 * Math.sin(t * 1.3)) + hp * ef * .9 + pk * .05; }
+    else if (kind === 'wave') { const env = Math.pow(.5 + .5 * Math.sin(2 * Math.PI * t / 8 - 1.6), 2.2); lp = lp + (.05 + .25 * env) * (w - lp); x[i] = lp * (.15 + .85 * env) * .9 + b * .6; }
+    else if (kind === 'wind') { const env = .55 + .3 * Math.sin(2 * Math.PI * t / 12) + .15 * Math.sin(2 * Math.PI * t / 4 + 1); lp = lp + .02 * env * (w - lp); lp2 = lp2 + .08 * (lp - lp2); x[i] = lp2 * 6 * env + b * .8; }
+    else if (kind === 'river') { lp = lp + .25 * (w - lp); hp = .92 * (hp + lp - pv); pv = lp; x[i] = hp * .5 * (.85 + .15 * Math.sin(t * 7.1 + Math.sin(t * 2.3))) + pk * .25; }
   }
-  const fade = sr; for (let i = 0; i < fade; i++) { const t = i / fade; x[i] = x[i] * t + x[n - fade + i] * (1 - t); } // つなぎ目をなめらかに
+  const fade = SR; for (let i = 0; i < fade; i++) { const a = i / fade; x[i] = x[i] * a + x[n - fade + i] * (1 - a); } // つなぎ目をなめらかに
   const len = n - fade, buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf), s = (o, str) => [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
-  s(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); s(36, 'data'); v.setUint32(40, len * 2, true);
+  s(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, SR, true); v.setUint32(28, SR * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); s(36, 'data'); v.setUint32(40, len * 2, true);
   for (let i = 0; i < len; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x[i])) * 32767, true);
   return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
 }
 const noiseUrls = {};
+const noiseVol = () => +(localStorage.getItem('jn_vol') || 70);
+function setVol(v) { localStorage.setItem('jn_vol', v); $('#noise').volume = v / 100; }
+let noiseSleep = 0, sleepH;
+function setSleep(m) { noiseSleep = m; clearTimeout(sleepH); if (m && st.noise) sleepH = setTimeout(() => { $('#noise').pause(); st.noise = null; render(); }, m * 6e4); render(); }
 function toggleNoise(k) {
   const a = $('#noise');
-  if (st.noise === k) { a.pause(); st.noise = null; return render(); }
-  a.src = noiseUrls[k] ||= noiseWav(k); a.play().catch(() => toast('再生できませんでした'));
-  st.noise = k;
-  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: NOISES.find(n => n[1] === k)[0] + 'ノイズ', artist: '受験ナビ' });
+  if (st.noise === k) { a.pause(); st.noise = null; clearTimeout(sleepH); return render(); }
+  a.src = noiseUrls[k] ||= noiseWav(k); a.volume = noiseVol() / 100; a.play().catch(() => toast('再生できませんでした'));
+  st.noise = k; setSleep(noiseSleep);
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: NOISES.find(n => n[1] === k)[0], artist: '受験ナビ' });
   render();
 }
 
-/* 保存状況・設定 */
+/* 設定（歯車）：アプリ情報・保存状況・共有範囲・表示・カウントダウン・バックアップ・登録内容 */
 function renderSettings() {
-  header('保存状況と設定');
-  const b = st.data.backup, sheetUrl = `https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit`;
+  header(TAB_TITLE.settings);
+  const b = st.data.backup, sheetUrl = `https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit`, pm = st.privMeta, v = st.latest;
+  const latest = !v ? '<span class="muted">確認中</span>' : st.newVer ? `<span class="badge warn">v${esc(v.version)} が公開中</span>` : '<span class="badge ok">最新です</span>';
+  const shareSeg = [['none', '共有しない'], ['week', '週の合計だけ'], ['day', '日ごと']];
+  const sheetN = (st.data.sheetStudy || []).length;
   $('#view').innerHTML = `
-  <section class="card"><h2>表示</h2><label class="sw"><span>ホームに山登りを表示</span><input type="checkbox" ${localStorage.getItem('jn_mtn') === '1' ? 'checked' : ''} onchange="localStorage.setItem('jn_mtn',this.checked?'1':'0')"></label></section>
-  <section class="card"><h2>カウントダウンと目標</h2>
-    <label>右上に表示する名前</label><input id="cdName" value="${esc(countTarget().name)}" placeholder="例：共通テスト／第一志望の試験">
-    <label>日付</label><input id="cdDate" type="date" value="${esc(String(countTarget().date).slice(0, 10))}">
-    <label>1日の勉強時間の目標</label><select id="cdGoal">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(h => `<option ${h === goalMin() / 60 ? 'selected' : ''} value="${h}">${h}時間</option>`).join('')}</select>
-    <div style="display:flex;gap:8px;margin-top:12px"><button style="flex:1" onclick="saveCount()">保存</button><button class="ghost" onclick="$('#cdName').value='共通テスト';$('#cdDate').value=CFG.EXAM_DATE">共通テストに戻す</button></div></section>
-  <section class="card"><h2>データの保存先</h2>
-    <div class="row"><span>正本（Googleシート）</span><a href="${sheetUrl}" target="_blank" rel="noopener">開く</a></div>
+  <section class="card"><h2>アプリ情報</h2>
+    <div class="row"><span>バージョン</span><b>v${APP_VERSION}</b></div>
+    <div class="row"><span>この版の公開日</span><span>${md(new Date(APP_RELEASED + 'T00:00:00'))}</span></div>
+    <div class="row"><span>公開中の最新版</span><span>${latest}</span></div>
+    ${st.newVer ? '<button style="width:100%;margin-top:6px" onclick="applyUpdate()">最新版に更新</button>' : ''}
+    <details><summary class="muted">更新履歴</summary>${CHANGELOG.map(([ver, d, t]) => `<div class="row" style="align-items:flex-start"><b style="white-space:nowrap">v${ver}</b><span style="flex:1;font-size:13px">${esc(t)}<br><span class="muted">${esc(d)}</span></span></div>`).join('')}</details></section>
+  ${viewer() ? '' : `<section class="card"><h2>家族と共有する範囲</h2>
+    <p class="muted" style="margin:0 0 8px">勉強時間・模試タイマーの登録は、あなたのGoogleドライブの「アプリ専用の保存領域」に保存され、家族のアカウントからは見えません。</p>
+    <label>勉強時間</label><div class="seg">${shareSeg.map(([k, l]) => `<button class="${st.priv.share === k ? 'on' : ''}" onclick="setShare('${k}')">${l}</button>`).join('')}</div>
+    <p class="muted">${({ none: '家族には表示されません。', week: '家族には「週ごとの合計時間」だけが表示されます。科目・時刻・メモは見えません。', day: '家族には「日ごとの合計時間」だけが表示されます。科目・時刻・メモは見えません。' })[st.priv.share]}</p>
+</section>
+  <section class="card"><h2>自分だけの記録</h2>
+    <div class="row"><span>保存先</span><span>Googleドライブ（アプリ専用の保存領域）</span></div>
+    <div class="row"><span>最終保存</span><span>${esc(pm.lastSave || '—')}</span></div>
+    <div class="row"><span>状態</span><span>${!st.privOK && authed() ? '<span class="badge warn">許可が必要</span>' : pm.dirty ? '<span class="badge warn">送信待ち</span>' : '<span class="badge ok">保存済み</span>'}</span></div>
+    ${pm.error ? `<div class="row"><span>直近のエラー</span><span class="muted" style="text-align:right">${esc(pm.error)}</span></div>` : ''}
+    ${!st.privOK && authed() ? '<button style="width:100%" onclick="signIn(false)">保存の許可を追加する</button><p class="muted">Googleの画面で「アプリ専用の保存領域」へのアクセスを許可してください。許可するまでは端末内に保管されます。</p>' : ''}
+    ${sheetN && !st.priv.imported ? `<button class="ghost" style="width:100%;margin-top:6px" onclick="importSheetStudy()">共有シートにある勉強記録（${sheetN}件）を取り込む</button><p class="muted">取り込んでも共有シート側の記録はそのまま残ります。</p>` : ''}</section>`}
+  <section class="card"><h2>共有データ（Googleシート）</h2>
+    <div class="row"><span>正本</span><a href="${sheetUrl}" target="_blank" rel="noopener">開く</a></div>
     <div class="row"><span>最終読み込み</span><span>${esc(st.meta.lastRead || '—')}</span></div>
     <div class="row"><span>最終保存</span><span>${esc(st.meta.lastWrite || '—')}</span></div>
     <div class="row"><span>送信待ち</span><span>${st.queue.length ? `<span class="badge warn">${st.queue.length}件</span>` : '<span class="badge ok">なし</span>'}</span></div>
     ${st.meta.lastError ? `<div class="row"><span>直近のエラー</span><span class="muted" style="text-align:right">${esc(st.meta.lastError)}</span></div>` : ''}
     <p class="muted">送信待ちは端末内に保管され、通信が戻ると自動で送ります。記録は送信に成功するまで消えません。</p>
     <button class="ghost" onclick="authed()?syncAll():signIn(true)" ${st.demo ? 'disabled' : ''}>今すぐ同期</button></section>
-  <section class="card"><h2>自動バックアップ</h2>
+  <section class="card"><h2>表示</h2><label class="sw"><span>Todayに山登りを表示</span><input type="checkbox" ${localStorage.getItem('jn_mtn') === '1' ? 'checked' : ''} onchange="localStorage.setItem('jn_mtn',this.checked?'1':'0')"></label></section>
+  <section class="card"><h2>カウントダウンと目標</h2>
+    <label>右上に表示する名前</label><input id="cdName" value="${esc(countTarget().name)}" placeholder="例：共通テスト／第一志望の試験">
+    <label>日付</label><input id="cdDate" type="date" value="${esc(String(countTarget().date).slice(0, 10))}">
+    <label>1日の勉強時間の目標</label><select id="cdGoal">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(h => `<option ${h === goalMin() / 60 ? 'selected' : ''} value="${h}">${h}時間</option>`).join('')}</select>
+    <div style="display:flex;gap:8px;margin-top:12px"><button style="flex:1" onclick="saveCount()">保存</button><button class="ghost" onclick="$('#cdName').value='共通テスト';$('#cdDate').value=CFG.EXAM_DATE">共通テストに戻す</button></div></section>
+  <section class="card"><h2>自動バックアップ <small>共有データ</small></h2>
     <div class="row"><span>最終バックアップ</span><span>${b[0] ? esc(typeof b[0] === 'number' ? serialToDate(b[0]).toLocaleString('ja-JP') : b[0]) : '未設定'}</span></div>
     ${b[1] ? `<div class="row"><span>最新のコピー</span><a href="${esc(b[1])}" target="_blank" rel="noopener">開く</a></div>` : ''}
     ${b[2] ? `<div class="row"><span>バックアップフォルダ</span><a href="${esc(b[2])}" target="_blank" rel="noopener">開く</a></div>` : ''}
-    <p class="muted">毎日のコピー（${esc(b[3] || 30)}日分）と毎週のExcel版を、Googleドライブの「受験管理/バックアップ」に自動保存します。シート自体にも版の履歴があります。</p></section>
+    <p class="muted">毎日のコピー（${esc(b[3] || 30)}日分）と毎週のExcel版を、Googleドライブの「受験管理/バックアップ」に自動保存します。</p></section>
   <section class="card"><h2>登録内容</h2>${['受講科目', '共テ科目', '志望系統', '志望校', '目標時間', '登録日', '更新日'].map(k => `<div class="row"><span class="muted">${k}</span><span style="text-align:right">${esc(st.data.profile[k] || '—')}</span></div>`).join('')}<button class="ghost" onclick="editProfile()">変更する</button></section>
-  ${localStorage.getItem('jn_viewer') ? `<section class="card"><h2>保護者の閲覧モード</h2><p class="muted">「はじめの設定」を飛ばして表示しています。本人が設定するとその内容が表示されます。</p><button class="ghost" onclick="localStorage.removeItem('jn_viewer');render()">閲覧モードをやめる</button></section>` : ''}
-  <section class="card"><button class="plain" onclick="go('home')">‹ ホームへ戻る</button></section>`;
+  ${viewer() ? `<section class="card"><h2>保護者モード</h2><p class="muted">本人の受験校（候補・決定）は変更できません。見つけた学部は「本人に提案」で届けます。本人の勉強時間は、本人が共有を選んだ範囲（初期値：週の合計）だけ表示されます。</p><button class="ghost" onclick="localStorage.removeItem('jn_viewer');render()">保護者モードをやめる</button></section>` : ''}
+  <section class="card"><button class="plain" onclick="go('home')">‹ Todayへ戻る</button></section>`;
 }
 function saveCount() {
   const name = $('#cdName').value.trim() || '共通テスト', date = $('#cdDate').value || CFG.EXAM_DATE, goal = $('#cdGoal').value;
@@ -784,5 +1072,7 @@ function demoData() { // デモ表示用の架空データ（実在の大学・�
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 render();
+checkUpdate();
+if (session() && st.tab !== "focus") tick();
 window.addEventListener('load', () => { if (!st.demo && localStorage.getItem(LS.session)) { const t = setInterval(() => { if (window.google?.accounts?.oauth2) { clearInterval(t); initAuth(); } }, 300); } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && st.tab === 'focus') tick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (st.tab === 'focus' || st.focusOn || session()) tick(); checkUpdate(); } });
