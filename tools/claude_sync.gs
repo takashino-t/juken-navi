@@ -1,6 +1,7 @@
 /**
  * Claude連携（正本シートの Apps Script に「Claude連携」という名前で追加する）
- * 1) A票（紙様式）: 受験校リストから、紙のA票と同じ並び（共テ利用10列＋1/24〜2/28＋3月以降2列）で自動作成
+ * 1) A票（紙様式）: 塾の紙のA票を全体再現。左欄（学習科目・英語外部資格・模試成績・確認欄）と右上の記入欄はアプリの「編集」で入れた内容、
+ *    右の日程表は受験校リストから（共テ利用10列＋1/24〜2/28＋3月以降2列）自動作成
  *    - 同じ日に2つ以上ある場合は、その日の列を増やして並べる（日付見出しは結合）
  *    - 難易度はランク（MI・M・0〜13・BF）の行に ○（共テ利用）/●（個別）、1行下に（志望順位）。下段に入試科目（配点）12行・模試判定2行
  * 2) Claudeが Drive「受験管理/Claude連携」に置いたデータ（要項データ・アドバイス・Claude提案）をシートへ取り込む
@@ -60,80 +61,171 @@ function num(v) { return v === '' || v == null || isNaN(v) ? 999 : Number(v); }
 function dateNum(v) { return v instanceof Date ? v.getTime() : 9e15; }
 function md(v) { return v instanceof Date ? (v.getMonth() + 1) + '/' + v.getDate() : (v || ''); }
 
+// 左側（学習科目・英語外部資格・模試成績・確認欄）と右上の記入欄もアプリの「編集」で入れた内容（プロフィールの「A票」）から表として再現
+const A_SUBJ1 = [['英語', [['英語', ['英語R'], ['英語']], ['リスニング', ['英語L'], []]]], ['数学', [['数Ⅰ', [], []], ['数ⅠA', ['数学IA'], ['数学IA']], ['数Ⅱ', [], []], ['数ⅡBC', ['数学IIBC'], ['数学IIBC']], ['数Ⅲ', [], [], 1]]],
+  ['国語', [['現代文', ['国語'], ['現代文']], ['古文', ['国語'], ['古文']], ['漢文', ['国語'], ['漢文']]]], ['情報', [['情報Ⅰ', ['情報I'], ['情報']]]], ['その他', [['小論文', [], ['小論文'], 1], ['実技', [], [], 1]]]];
+const A_SUBJ2 = [['理科', ['物理基礎', '化学基礎', '生物基礎', '地学基礎', '物理', '化学', '生物', '地学'].map(s => [s, [], []])],
+  ['地歴公民', [['地理総合・地理探究', ['地理総合,地理探究'], ['地理']], ['歴史総合・日本史探究', ['歴史総合,日本史探究'], ['日本史']], ['歴史総合・世界史探究', ['歴史総合,世界史探究'], ['世界史']],
+    ['地理総合/歴史総合/公共', ['地理総合/歴史総合/公共'], []], ['公共・倫理', ['公共,倫理'], ['倫理']], ['公共・政治・経済', ['公共,政治・経済'], ['政治・経済']]]]];
+const A_CHECK = ['受験科目（国語の範囲、数学BCや Ⅲの範囲、理科（基礎）、歴史総合など）', '通うキャンパス（学年別で確認、通学時間の計算など）', '出願締切日（消印、当日必着など）', '受験日', '入学手続き締切日（一次〆切など）', '合格発表日', '出願条件（英語外部試験のスコアなど）', '取得可能な資格・免許'];
+const A_INFO = [['adv', 'アドバイザー名'], ['kosha', '校舎名'], ['school', '出身・在籍高校名'], ['no', 'マナビス生番号'], ['tel', '電話番号（本人）'], ['name', '氏名'], ['tel2', '電話番号（保護者）']];
+
+function readProfile(ss) {
+  const sh = ss.getSheetByName('プロフィール'); if (!sh || sh.getLastRow() < 2) return {};
+  const o = {}; sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(r => { if (r[0]) o[r[0]] = r[1]; }); return o;
+}
+
 function buildPaperA() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const src = ss.getSheetByName('受験校リスト');
   const rows = src.getRange(6, 1, 200, 26).getValues();
-  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v5' + JSON.stringify(rows)));
+  const prof = readProfile(ss);
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v6' + JSON.stringify(rows) + JSON.stringify(prof)));
   const props = PropertiesService.getDocumentProperties();
   let sh = ss.getSheetByName(PAPER_SHEET);
   if (sh && props.getProperty('paperHash') === hash) return; // 変更なし
+  let A = {}; try { A = JSON.parse(prof['A票'] || '{}') || {}; } catch (e) { A = {}; }
   const year = 2027, wd = '日月火水木金土';
   const p = placeExams(rows, year);
-  const K = Math.max(10, p.kyotsu.length), S = p.slots.length, E = Math.max(2, p.extra.length);
-  const C0 = 5, D0 = C0 + K, X0 = D0 + S, NC = X0 + E - 1;
-  const HR = 5;                       // 試験日（見出し）行
-  const RU = HR + 1, RL = RU + 7;     // 大学名〜入学手続締切日（8行）
-  const R0 = RL + 1, RS = R0 + RANKS.length, RJ = RS + 12, NR = RJ + 1;
+  // 列：左欄 1〜15、すき間 16、表の見出し 17〜20、表の本体 21〜
+  const LW = 15, G0 = 17, K = Math.max(10, p.kyotsu.length), S = p.slots.length, E = Math.max(2, p.extra.length);
+  const C0 = G0 + 4, D0 = C0 + K, X0 = D0 + S, NC = X0 + E - 1;
+  // 行：見出し 5、大学名〜方式は各4行（方式は3行）、日付4行、ランク17行、入試科目12行、模試判定2行
+  const HR = 5, RU = 6, FR = [[RU, 4, '大学名', 3], [RU + 4, 4, '学部', 4], [RU + 8, 4, '学科', 5], [RU + 12, 3, '方式', 6]];
+  const RD = RU + 15, R0 = RD + 4, RS = R0 + RANKS.length, RJ = RS + 12, NR = Math.max(RJ + 1, 48);
   if (!sh) sh = ss.insertSheet(PAPER_SHEET, 2);
   if (sh.getMaxColumns() < NC) sh.insertColumnsAfter(sh.getMaxColumns(), NC - sh.getMaxColumns());
   if (sh.getMaxRows() < NR) sh.insertRowsAfter(sh.getMaxRows(), NR - sh.getMaxRows());
   sh.setFrozenRows(0); sh.setFrozenColumns(0); // 先に固定を解除（固定境界をまたぐ結合エラー防止）
-  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart(); sh.clear();
+  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart(); sh.clear(); sh.clearConditionalFormatRules();
 
   const v = []; for (let r = 0; r < NR; r++) v.push(new Array(NC).fill(''));
-  const set = (r, c, x) => { v[r - 1][c - 1] = x; };
-  set(1, 1, (year - 1) + '年度　（A票）　受験予定カレンダー①');
-  set(2, 1, '最終更新 ' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm'));
-  set(1, NC - 6, '提出締切日：　12月　15日');
-  set(2, D0, '《記入上の注意》★この受験予定カレンダーは下書き用です。受験大学・受験を検討している大学も全て記入してください。');
-  set(3, D0, '★受験科目・受験日程、取得可能資格等に関しては、必ず受験大学のHP等でご自身で調べてご記入ください。');
-  ['試験日', '大学名', '学部', '学科', '方式', '地方試験地', '出願締切日', '合格発表日', '入学手続締切日'].forEach((t, i) => set(HR + i, 1, t));
-  set(R0, 1, '↓難易度（ランク）・得点率↑');
-  let sr = R0; SCALE.forEach(s => { set(sr, 2, s[1]); set(sr, 3, s[2]); sr += s[0]; });
-  RANKS.forEach((rk, i) => set(R0 + i, 4, rk[0]));
-  set(RS, 1, '入試科目（配点）'); set(RJ, 1, '模試判定'); set(RJ, 2, '全統共通テスト'); set(RJ + 1, 2, '全統記述');
-  set(HR, C0, '共通テスト利用入試（私立大学）');
-  p.slots.forEach((s, i) => { if (s.first) set(HR, D0 + i, (s.d.getDate() === 1 ? (s.d.getMonth() + 1) + '/' : '') + s.d.getDate() + '\n' + wd[s.d.getDay()]); });
+  const set = (r, c, x) => { v[r - 1][c - 1] = x == null ? '' : x; };
+  const merges = [], blacks = [], boxes = [];
+  const M = (r, c, h, w) => { if (h > 1 || w > 1) merges.push([r, c, h, w]); };
+
+  // ---- 上部 ----
+  set(1, 1, (year - 1) + '年度　（A票）　受験予定カレンダー①'); M(1, 1, 2, LW);
+  set(3, 1, '最終更新 ' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm'));
+  set(1, G0, '《記入上の注意》★この受験予定カレンダーは下書き用です。受験大学・受験を検討している大学も全て記入してください。');
+  set(2, G0, '★受験科目・受験日程、取得可能資格等に関しては、必ず受験大学のHP等でご自身で調べてご記入ください。');
+  const IF = A.info || {}, IC = NC - 15; // 右上の記入欄（7項目：2組×4行）
+  set(1, IC - 8, '提出締切日：　12月　15日'); M(1, IC - 8, 1, 7);
+  A_INFO.forEach(([k, n], i) => { const r = 1 + Math.floor(i / 2), c = IC + (i % 2) * 8; set(r, c, n); M(r, c, 1, 3); set(r, c + 3, IF[k] || ''); M(r, c + 3, 1, 5); });
+  boxes.push([1, IC, 4, 16]);
+
+  // ---- 左欄：学習科目 ----
+  set(HR, 1, '学習科目に○をつけてください\n※共通テスト科目、2次・一般試験科目の両方を記入して下さい。'); M(HR, 1, 1, LW); blacks.push([HR, 1, 1, LW]);
+  const kt = String(prof['共テ科目'] || '').split('、'), jk = String(prof['受講科目'] || '').split('、'), SO = A.subj || {};
+  const on = (s, t) => { const o = SO[s[0]]; return o && o[t] != null ? !!o[t] : (t === 'k' ? s[1] : s[2]).some(x => (t === 'k' ? kt : jk).indexOf(x) >= 0); };
+  const subjTable = (r, groups, labW) => {
+    set(r, 1, '教科'); M(r, 1, 1, labW); set(r + 1, 1, '科目'); M(r + 1, 1, 4, labW); set(r + 5, 1, '共テ'); M(r + 5, 1, 1, labW); set(r + 6, 1, '2次'); M(r + 6, 1, 1, labW);
+    let c = 1 + labW;
+    groups.forEach(([g, l]) => {
+      set(r, c, g); M(r, c, 1, l.length);
+      l.forEach(s => { set(r + 1, c, s[0]); M(r + 1, c, 4, 1); if (s[3]) blacks.push([r + 5, c, 1, 1]); else set(r + 5, c, on(s, 'k') ? '○' : ''); set(r + 6, c, on(s, 'j') ? '○' : ''); c++; });
+    });
+    boxes.push([r, 1, 7, LW]);
+    return r + 7;
+  };
+  let lr = subjTable(RU, A_SUBJ1, 2); lr = subjTable(lr + 1, A_SUBJ2, 1);
+  const subjNameRows = [RU + 1, RU + 9];
+
+  // ---- 左欄：英語外部資格スコア ----
+  const EK = A.eiken || [], EW = [3, 2, 2, 2, 2, 2, 1, 1], EH = ['英語外部資格名', '取得年月日', '合否', '総合', 'R', 'L', 'W', 'S'];
+  const ER = lr; set(ER, 1, '《英語外部資格スコア》'); M(ER, 1, 1, LW);
+  const rowW = (r, ws, vals) => { let c = 1; ws.forEach((w, i) => { set(r, c, vals[i]); M(r, c, 1, w); c += w; }); };
+  rowW(ER + 1, EW, EH); for (let i = 0; i < 3; i++) rowW(ER + 2 + i, EW, EW.map((_, j) => (EK[i] || [])[j] || ''));
+  boxes.push([ER + 1, 1, 4, LW]);
+
+  // ---- 左欄：模試成績 ----
+  const MR = ER + 5, MO = A.moshi || {}; set(MR, 1, '《模試成績》'); M(MR, 1, 1, LW);
+  [['全統共通テスト模試', 'k', 0], ['全統記述模試', 'w', 1]].forEach(([t, k, blk], j) => {
+    const r = MR + 1 + j * 4, m = MO[k] || {};
+    rowW(r, [5, 4, 4, 2], [t, '総合1', '総合2', '得点率']);
+    rowW(r + 1, [5, 4, 4, 2], [m.kai || '', m.s1 || '', m.s2 || '', blk ? '' : (m.rate || '')]); if (blk) blacks.push([r + 1, 14, 1, 2]);
+    const sj = m.subj || ['英語'], dv = m.dev || [];
+    rowW(r + 2, [1, 2, 2, 2, 2, 2, 2, 2], ['科目'].concat([0, 1, 2, 3, 4, 5, 6].map(i => sj[i] != null ? sj[i] : (i ? '' : '英語'))));
+    rowW(r + 3, [1, 2, 2, 2, 2, 2, 2, 2], ['偏差値'].concat([0, 1, 2, 3, 4, 5, 6].map(i => dv[i] || '')));
+    boxes.push([r, 1, 4, LW]);
+  });
+
+  // ---- 左欄：確認欄 ----
+  const CR = MR + 9, CK = A.chk || [];
+  set(CR, 1, '《提出前に必ずご確認下さい》'); M(CR, 1, 1, LW);
+  set(CR + 1, 1, '“' + year + '年度大学募集要項”にて、保護者様・生徒様の目で必ず直接ご確認の上、受験校をお選びください。確認し次第、下記の□に“チェックを入れ”、期日までにご提出ください。'); M(CR + 1, 1, 2, LW);
+  A_CHECK.forEach((t, i) => { set(CR + 3 + i, 1, CK[i] ? '☑' : '□'); set(CR + 3 + i, 2, t); M(CR + 3 + i, 2, 1, LW - 1); });
+  const SR = CR + 3 + A_CHECK.length;
+  set(SR, 1, '上記項目を含め、全大学募集要項で全出願において確認いたしました。'); M(SR, 1, 1, LW);
+  set(SR + 1, 1, '生徒様署名'); M(SR + 1, 1, 1, LW); set(SR + 2, 1, '保護者様署名'); M(SR + 2, 1, 1, LW);
+  boxes.push([CR + 1, 1, SR + 3 - (CR + 1), LW]);
+  const LAST = SR + 2;
+  if (sh.getMaxRows() < LAST) sh.insertRowsAfter(sh.getMaxRows(), LAST - sh.getMaxRows());
+  while (v.length < LAST) v.push(new Array(NC).fill(''));
+
+  // ---- 右：日程表 ----
+  set(HR, G0, '試験日'); M(HR, G0, 1, 4);
+  FR.forEach(([r, h, t]) => { set(r, G0, t); M(r, G0, h, 4); });
+  ['地方試験地', '出願締切日', '合格発表日', '入学手続締切日'].forEach((t, i) => { set(RD + i, G0, t); M(RD + i, G0, 1, 4); });
+  set(R0, G0, '↓難易度（ランク）・得点率↑'); M(R0, G0, RANKS.length, 1);
+  let sr = R0; SCALE.forEach(s => { set(sr, G0 + 1, s[1]); set(sr, G0 + 2, s[2]); if (s[0] > 1) { M(sr, G0 + 1, s[0], 1); M(sr, G0 + 2, s[0], 1); } sr += s[0]; });
+  RANKS.forEach((rk, i) => set(R0 + i, G0 + 3, rk[0]));
+  const HT = A.haiten || {}, HL = HT.labels || [], HC = HT.cells || {};
+  set(RS, G0, '入試科目（配点）'); M(RS, G0, 12, 1);
+  for (let i = 0; i < 12; i++) { set(RS + i, G0 + 1, HL[i] || ''); M(RS + i, G0 + 1, 1, 3); }
+  set(RJ, G0, '模試判定'); M(RJ, G0, 2, 1); set(RJ, G0 + 1, '全統共通テスト'); M(RJ, G0 + 1, 1, 3); set(RJ + 1, G0 + 1, '全統記述'); M(RJ + 1, G0 + 1, 1, 3);
+  set(HR, C0, '共通テスト利用入試（私立大学）'); M(HR, C0, 1, K);
+  p.slots.forEach((s, i) => { if (s.first) { set(HR, D0 + i, (s.d.getDate() === 1 ? (s.d.getMonth() + 1) + '/' : '') + s.d.getDate() + '\n' + wd[s.d.getDay()]); if (s.n > 1) M(HR, D0 + i, 1, s.n); } });
   for (let i = 0; i < E; i++) { const d = p.extra[i] && p.extra[i].d; set(HR, X0 + i, d ? (d.getMonth() + 1) + '/' + d.getDate() + '\n' + wd[d.getDay()] : '3/'); }
   const fill = (c, r) => {
-    set(RU, c, r[3]); set(RU + 1, c, r[4]); set(RU + 2, c, r[5]); set(RU + 3, c, r[6]); set(RU + 4, c, r[7]);
-    set(RU + 5, c, md(r[8])); set(RU + 6, c, md(r[10])); set(RU + 7, c, md(r[11]));
+    FR.forEach(([rr, h, t, col]) => set(rr, c, r[col]));
+    set(RD, c, r[7]); set(RD + 1, c, md(r[8])); set(RD + 2, c, md(r[10])); set(RD + 3, c, md(r[11]));
     const ri = rankIndex(rankScore(r));
     if (ri >= 0) {
       set(R0 + ri, c, r[1] === '共テ利用' ? '○' : '●');
       if (r[15] !== '' && r[15] != null) { if (ri < RANKS.length - 1) set(R0 + ri + 1, c, '(' + r[15] + ')'); else set(R0 + ri, c, v[R0 + ri - 1][c - 1] + '(' + r[15] + ')'); }
     }
+    const hc = HC[[r[3], r[4], r[5], r[6]].join('|')] || [];
+    for (let i = 0; i < 12; i++) if (hc[i]) set(RS + i, c, hc[i]);
     set(r[1] === '共テ利用' ? RJ : RJ + 1, c, r[14] || '');
   };
   p.kyotsu.forEach((r, i) => fill(C0 + i, r));
   p.slots.forEach((s, i) => { if (s.r) fill(D0 + i, s.r); });
   p.extra.forEach((s, i) => fill(X0 + i, s.r));
-  sh.getRange(1, 1, NR, NC).setValues(v);
+  sh.getRange(1, 1, v.length, NC).setValues(v);
 
-  // 体裁
-  const black = '#000000', white = '#FFFFFF';
-  sh.getRange(HR, 1, NR - HR + 1, NC).setBorder(true, true, true, true, true, true, black, SpreadsheetApp.BorderStyle.SOLID).setFontSize(9).setHorizontalAlignment('center').setVerticalAlignment('middle').setWrap(true);
-  sh.getRange(1, 1).setFontSize(14).setFontWeight('bold'); sh.getRange(2, 1).setFontSize(8).setFontColor('#808080');
-  sh.getRange(2, D0, 2, 1).setFontSize(8); sh.getRange(1, NC - 6).setFontWeight('bold');
-  for (let r = HR; r <= RL; r++) sh.getRange(r, 1, 1, 4).merge();
-  sh.getRange(HR, 1, 5, 4).setBackground(black).setFontColor(white).setFontWeight('bold');
-  sh.getRange(R0, 1, RANKS.length, 1).merge().setVerticalText(true);
-  sr = R0; SCALE.forEach(s => { if (s[0] > 1) { sh.getRange(sr, 2, s[0], 1).merge(); sh.getRange(sr, 3, s[0], 1).merge(); } sr += s[0]; });
-  sh.getRange(R0 + RANKS.length - 2, 2, 2, 2).setVerticalText(true).setFontSize(7);
-  sh.getRange(RS, 1, 12, 1).merge().setVerticalText(true);
-  for (let r = RS; r < RJ; r++) sh.getRange(r, 2, 1, 3).merge();
-  sh.getRange(RJ, 1, 2, 1).merge().setVerticalText(true); sh.getRange(RJ, 2, 1, 3).merge(); sh.getRange(RJ + 1, 2, 1, 3).merge();
-  sh.getRange(HR, C0, 1, K).merge().setFontWeight('bold');
-  p.slots.forEach((s, i) => { if (s.first && s.n > 1) sh.getRange(HR, D0 + i, 1, s.n).merge(); });
-  sh.getRange(RU, C0, 4, NC - C0 + 1).setVerticalText(true).setVerticalAlignment('top');
+  // ---- 体裁 ----
+  const black = '#000000', white = '#FFFFFF', SOLID = SpreadsheetApp.BorderStyle.SOLID, MED = SpreadsheetApp.BorderStyle.SOLID_MEDIUM;
+  sh.getRange(1, 1, v.length, NC).setFontSize(9).setVerticalAlignment('middle').setWrap(true);
+  sh.getRange(HR, G0, RJ + 2 - HR, NC - G0 + 1).setBorder(true, true, true, true, true, true, black, SOLID).setHorizontalAlignment('center');
+  boxes.forEach(([r, c, h, w]) => sh.getRange(r, c, h, w).setBorder(true, true, true, true, true, true, black, SOLID).setHorizontalAlignment('center'));
+  sh.getRange(1, IC, 4, 16).setBorder(true, true, true, true, false, true, black, SOLID).setHorizontalAlignment('left').setFontSize(8);
+  merges.forEach(([r, c, h, w]) => sh.getRange(r, c, h, w).merge());
+  sh.getRange(1, 1).setFontSize(16).setFontWeight('bold').setVerticalAlignment('bottom'); sh.getRange(3, 1).setFontSize(8).setFontColor('#808080');
+  sh.getRange(1, G0, 2, 1).setFontSize(8).setWrap(false); sh.getRange(1, IC - 8).setFontWeight('bold').setHorizontalAlignment('right');
+  blacks.forEach(([r, c, h, w]) => sh.getRange(r, c, h, w).setBackground(black).setFontColor(white).setFontWeight('bold'));
+  sh.getRange(HR, 1, 1, LW).setFontSize(8);
+  [ER, MR, CR].forEach(r => sh.getRange(r, 1).setHorizontalAlignment('left').setFontWeight('bold'));
+  sh.getRange(CR, 1).setHorizontalAlignment('center');
+  sh.getRange(CR + 1, 1, SR + 3 - (CR + 1), LW).setHorizontalAlignment('left').setFontSize(8);
+  sh.getRange(CR + 3, 1, A_CHECK.length, 1).setHorizontalAlignment('center').setFontSize(11);
+  subjNameRows.forEach(r => sh.getRange(r, 1, 4, LW).setVerticalText(true).setFontSize(7).setVerticalAlignment('top'));
+  sh.getRange(HR, G0, FR[3][0] + 3 - HR, 4).setBackground(black).setFontColor(white).setFontWeight('bold').setVerticalText(true);
+  sh.getRange(HR, G0).setVerticalText(false);
+  sh.getRange(R0, G0, RANKS.length, 1).setVerticalText(true);
+  sh.getRange(R0 + RANKS.length - 2, G0 + 1, 2, 2).setVerticalText(true).setFontSize(7);
+  sh.getRange(RS, G0, 12, 1).setVerticalText(true); sh.getRange(RJ, G0, 2, 1).setVerticalText(true);
+  sh.getRange(HR, C0).setFontWeight('bold');
+  sh.getRange(RU, C0, 15, NC - C0 + 1).setVerticalText(true).setVerticalAlignment('top');
   sh.getRange(R0, C0, RANKS.length, NC - C0 + 1).setFontSize(10);
+  FR.forEach(([r, h]) => sh.getRange(r, C0, h, NC - C0 + 1).mergeVertically());
   p.slots.forEach((s, i) => { if (!s.first) return; const c = sh.getRange(HR, D0 + i); if (s.d.getDay() === 0) c.setFontColor('#C00000'); else if (s.d.getDay() === 6) c.setFontColor('#0070C0'); });
-  sh.setColumnWidth(1, 22); sh.setColumnWidths(2, 2, 34); sh.setColumnWidth(4, 26); sh.setColumnWidths(C0, NC - C0 + 1, 22);
-  sh.setRowHeight(HR, 34); sh.setRowHeights(RU, 3, 100); sh.setRowHeight(RU + 3, 80); sh.setRowHeights(R0, NR - R0 + 1, 18);
-  safeFreeze(sh, HR, 4);
-  sh.getRange(HR, 4, NR - HR + 1, 1).setBorder(null, null, null, true, null, null, black, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
-  [R0, RS, RJ].forEach(r => sh.getRange(r, 1, 1, NC).setBorder(true, null, null, null, null, null, black, SpreadsheetApp.BorderStyle.SOLID_MEDIUM));
+  sh.setColumnWidths(1, LW, 22); sh.setColumnWidth(16, 12);
+  sh.setColumnWidth(G0, 22); sh.setColumnWidths(G0 + 1, 2, 34); sh.setColumnWidth(G0 + 3, 26); sh.setColumnWidths(C0, NC - C0 + 1, 22);
+  sh.setRowHeights(1, 4, 20); sh.setRowHeight(HR, 44); sh.setRowHeights(RU, 15, 27); sh.setRowHeights(RD, v.length - RD + 1, 18);
+  sh.getRange(HR, G0 + 3, RJ + 2 - HR, 1).setBorder(null, null, null, true, null, null, black, MED);
+  [R0, RS, RJ].forEach(r => sh.getRange(r, G0, 1, NC - G0 + 1).setBorder(true, null, null, null, null, null, black, MED));
+  safeFreeze(sh, HR, 0);
   props.setProperty('paperHash', hash);
 }
 
