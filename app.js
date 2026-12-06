@@ -6,7 +6,7 @@
 const CFG = window.APP_CONFIG || {};
 const APP_VERSION = '1.0.12', APP_RELEASED = '2026-12-07';
 const CHANGELOG = [
-  ['1.0.12', '2026-12-07', 'A票：入試科目を「左に科目名・各大学に配点」に／得点率・偏差値の括弧を縦書き用に／横スクロールで項目列を固定。カレンダー：種類ごとに色分け（試験=青・太字、出願開始=黒、出願締切=赤、合格発表=緑、手続締切=オレンジ、候補も同じ色の点線）。設定：登録日・更新日を日付で表示'],
+  ['1.0.12', '2026-12-07', 'A票：入試科目を「左に科目名・各大学に配点」に／得点率・偏差値の括弧を縦書き用に／横スクロールで項目列を固定。カレンダー：種類ごとに色分け（試験=青・太字、出願開始=黒、出願締切=赤、合格発表=緑、手続締切=オレンジ、候補も同じ色の点線）。設定：登録日・更新日を日付で表示。試験の「仮／決」ボタンで、決定した場合の全体を端末内で試せるように'],
   ['1.0.11', '2026-12-06', 'シートを読み込めていないときに空の画面を出さず、原因と「ログインし直す」ボタンを表示'],
   ['1.0.10', '2026-12-06', 'A票：縦書きの括弧・長音を縦書き用に／難易度と入試科目を要項データ（河合塾の予想ボーダー・試験科目）から自動記入'],
   ['1.0.9', '2026-12-06', '保護者モードからも要項比較の学部・方式を「候補」として受験校リストに登録できるように（決定は本人だけ）'],
@@ -616,7 +616,14 @@ function renderHome() {
   bindStack();
 }
 /* ---------- 受験校・手続き ---------- */
-function isTent(x) { return !x[20] || x[20] === '検討中'; }
+function realTent(x) { return !x[20] || x[20] === '検討中'; }
+/* 仮⇔決定の切り替え（この端末の表示だけ。シートの状態は変えない）：受けると決めた場合の全体のバランスを見るため */
+let SIM = load('jn_sim', {});
+function isTent(x) { const v = SIM[aKey(x)]; return v === 1 ? false : v === 0 ? true : realTent(x); }
+function simToggle(k) { const o = schoolsAll().find(o => aKey(o.x) === k); if (!o) return; const want = isTent(o.x) ? 1 : 0; if ((want === 1) === !realTent(o.x)) delete SIM[k]; else SIM[k] = want; save('jn_sim', SIM); render(); }
+function simReset() { SIM = {}; save('jn_sim', SIM); render(); }
+const simN = () => Object.keys(SIM).filter(k => schoolsAll().some(o => aKey(o.x) === k)).length;
+const simBtn = x => `<button class="simb ${isTent(x) ? '' : 'on'}" data-k="${esc(aKey(x))}" onclick="event.stopPropagation();simToggle(this.dataset.k)" aria-label="仮と決定の切り替え">${isTent(x) ? '仮' : '決'}</button>`;
 function skey(x) { return [x[3], x[4], x[5], x[6]].map(v => v || '').join('｜'); }
 function today0() { return new Date(ymd(new Date()) + 'T00:00:00'); }
 function daysTo(d) { return d ? Math.round((d - today0()) / 864e5) : null; }
@@ -765,7 +772,7 @@ function paperA() {
   return `<section class="card apaper${aEdit ? ' editing' : ''}">${top}<div class="ap-body">${left}
   <div class="ap-grid"><table class="ap-t" style="--n:${N}"><colgroup><col style="width:20px"><col style="width:30px"><col style="width:24px"><col style="width:26px">${'<col>'.repeat(N)}</colgroup>
   <tr class="hd"><th class="rl blk" colspan="4"><span class="vt">試験日</span></th>${head}</tr>
-  ${row('<span class="vt">大学名</span>', c => vt(c.x[3]), 'tall', 'blk')}${row('<span class="vt">学部</span>', c => vt(c.x[4]), 'tall', 'blk')}${row('<span class="vt">学科</span>', c => vt(c.x[5]), 'tall', 'blk')}${row('<span class="vt">方式</span>', c => vt(c.x[6]), 'mid', 'blk')}
+  ${row('<span class="vt">大学名</span>', c => `${aEdit ? '' : simBtn(c.x)}${vt(c.x[3])}`, 'tall', 'blk')}${row('<span class="vt">学部</span>', c => vt(c.x[4]), 'tall', 'blk')}${row('<span class="vt">学科</span>', c => vt(c.x[5]), 'tall', 'blk')}${row('<span class="vt">方式</span>', c => vt(c.x[6]), 'mid', 'blk')}
   ${row('地方試験地', c => esc(c.x[7] || ''), 'small')}${row('出願締切日', c => dd(c.x[8]), 'small')}${row('合格発表日', c => dd(c.x[10]), 'small')}${row('入学手続締切日', c => dd(c.x[11]), 'small')}
   ${rankRows}${subjRows}${judge}</table></div></div></section>`;
 }
@@ -789,7 +796,7 @@ function aSave() {
 
 /* ---------- カレンダー（月・週・行・A票） ---------- */
 function evLine(e, withDate) { // 種別バッジ（幅をそろえて左寄せ）｜名前｜あと○日（右寄せ）
-  return `<div class="evl ${withDate ? '' : 'nod'} ${e.tent ? 'tentrow' : ''} ${kcls(e.k)}">${withDate ? `<span class="evd"><span>${e.d.getMonth() + 1}/</span><b>${e.d.getDate()}</b><small>${wd[e.d.getDay()]}</small></span>` : ''}<span class="badge kb ${kcls(e.k)} ${e.tent ? 'tentb' : ''}">${e.k}${e.tent ? '<small>仮</small>' : ''}</span><span class="evn">${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''}</span><span class="evr">${limTag(e.d)}</span></div>`;
+  return `<div class="evl ${withDate ? '' : 'nod'} ${e.tent ? 'tentrow' : ''} ${kcls(e.k)}">${withDate ? `<span class="evd"><span>${e.d.getMonth() + 1}/</span><b>${e.d.getDate()}</b><small>${wd[e.d.getDay()]}</small></span>` : ''}<span class="badge kb ${kcls(e.k)} ${e.tent ? 'tentb' : ''}">${e.k}${e.tent ? '<small>仮</small>' : ''}</span><span class="evn">${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''}</span><span class="evr">${e.k === '試験' ? simBtn(e.x) : ''}${limTag(e.d)}</span></div>`;
 }
 let calView = localStorage.getItem('jn_calview') || 'row', calM = null, calW = null;
 function dayRow(x, ev, t0, showMonth) { // 1日＝1行。日付と1件目を上でそろえ、同じ日の予定は下に並べる
@@ -829,7 +836,8 @@ function renderCal() {
   } else {
     body = `<div class="apscroll">${paperA()}</div>`; /* iPhoneでも紙のA票様式そのものを表示（横スクロール・ピンチで拡大） */
   }
-  $('#view').innerHTML = seg + body;
+  const sn = simN(), simBar = sn ? `<div class="simbar"><span>仮⇔決定を${sn}件切り替えて表示中（この端末だけ）</span><button class="plain" onclick="simReset()">元に戻す</button></div>` : '';
+  $('#view').innerHTML = seg + simBar + body;
   fitA();
 }
 /* 狭い画面では紙のA票全体を画面幅に縮小して表示（ピンチで拡大できる） */
@@ -841,7 +849,7 @@ function renderPlan() {
   const tabs = `<div class="chips" style="margin-bottom:4px"><button class="chip ${planView === 'list' ? 'on' : ''}" onclick="planView='list';render()">受験校</button><button class="chip ${planView === 'cmp' ? 'on' : ''}" onclick="planView='cmp';render()">要項比較</button></div>`;
   if (planView === 'list' && st.procOf) {
     const o = schoolsAll().find(o => skey(o.x) === st.procOf);
-    if (o) { const x = o.x, ps = procState(x), ex = serialToDate(x[2]), tent = isTent(x);
+    if (o) { const x = o.x, ps = procState(x), ex = serialToDate(x[2]), tent = realTent(x);
       $('#view').innerHTML = `<section class="card"><button class="plain" onclick="st.procOf=null;render()">‹ 受験校の一覧</button><h2 style="margin-top:6px">${esc(schoolName(x))} ${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}</h2>
         <div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}</span><span>試験 ${ex ? md(ex) : '未定'} ${ex ? limTag(ex) : ''}</span></div>
         ${tent && !viewer() ? `<button style="width:100%;margin-top:8px" onclick="setDecided(${o.row})">決定にする</button>` : ''}${trialBtns(x)}</section>
@@ -853,7 +861,7 @@ function renderPlan() {
   }
   if (planView === 'list') {
     const live = schoolsAll().filter(o => o.x[20] !== '辞退'), dec = live.filter(o => !isTent(o.x)), ten = live.filter(o => isTent(o.x));
-    const card = o => { const x = o.x, tent = isTent(x), ps = procState(x), ex = serialToDate(x[2]);
+    const card = o => { const x = o.x, tent = realTent(x), ps = procState(x), ex = serialToDate(x[2]);
       return `<section class="card ${tent ? 'tent' : ''}"><div onclick="st.procOf='${esc(skey(x))}';render()" style="cursor:pointer"><h2><span>${esc(schoolName(x))} ${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}</span><small>${tent ? '試験 ' + (ex ? md(ex) : '未定') : ps.n + '／' + ps.list.length + ' 完了'}</small></h2>
       ${tent ? `<div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}${x[16] ? '・' + esc(x[16]) : ''}</span>${ex ? limTag(ex) : ''}</div>` : `<div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div><div class="row"><span>次：${ps.next ? esc(ps.next.item) : 'すべて完了'}</span>${ps.next && ps.next.due ? `<span>${md(ps.next.due)} ${limTag(ps.next.due)}</span>` : ''}</div>`}</div>
       ${tent && !viewer() ? `<button class="ghost" style="margin-top:6px" onclick="setDecided(${o.row})">決定にする</button>` : ''}${trialBtns(x)}</section>`; };
