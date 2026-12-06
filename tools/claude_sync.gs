@@ -36,6 +36,30 @@ function rankScore(r) {
   if (r[13] !== '' && !isNaN(r[13]) && Number(r[13])) return (Number(r[13]) + 50) / 2; // 得点率90%＝偏差値70相当
   return -1;
 }
+/** 縦書きで崩れる記号（括弧・長音など）を縦書き用の字形に置き換える */
+function VT(t) {
+  const m = { '（': '︵', '）': '︶', '(': '︵', ')': '︶', '「': '﹁', '」': '﹂', '【': '︻', '】': '︼', '［': '﹇', '］': '﹈', '[': '﹇', ']': '﹈', 'ー': '丨', '－': '丨', '-': '丨', '―': '丨', '〜': '≀', '～': '≀', '~': '≀', '：': '︰', ':': '︰', '、': '︑', '。': '︒' };
+  return String(t == null ? '' : t).replace(/[（）()「」【】［］\[\]ー－\-―〜～~：:、。]/g, function (ch) { return m[ch] || ch; });
+}
+/** 要項データ（Kei-Net等）から、受験校リストで空欄の難易度（偏差値・得点率）と入試科目を補う */
+function readYoko(ss) {
+  const sh = ss.getSheetByName('要項データ'); const map = {};
+  if (!sh || sh.getLastRow() < 2) return map;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 7).getValues().forEach(function (r) { const k = [r[0], r[1], r[2], r[3]].join('|'); (map[k] = map[k] || []).push(r); });
+  return map;
+}
+function avgNum(t) { const n = String(t).match(/\d+(?:\.\d+)?/g); if (!n) return NaN; const a = n.slice(0, 2); return a.reduce(function (x, y) { return x + Number(y); }, 0) / a.length; }
+function enrichRow(r, ym) {
+  const ys = ym[[r[3], r[4], r[5], r[6]].join('|')] || [], x = r.slice();
+  const txt = ys.map(function (y) { return y[4] + ' ' + y[5] + ' ' + y[6]; }).join(' ');
+  if ((x[12] === '' || x[12] == null) && (x[13] === '' || x[13] == null)) {
+    const d = txt.match(/ボーダー偏差値\s*([\d.]+(?:\s*[〜～~]\s*[\d.]+)?)/), q = txt.match(/ボーダー得点率\s*([\d.]+(?:\s*[〜～~]\s*[\d.]+)?)/);
+    if (d) x[12] = avgNum(d[1]); else if (q) x[13] = avgNum(q[1]);
+  }
+  const sj = ys.filter(function (y) { return y[4] === '試験科目・配点' || y[4] === '入試科目'; })[0];
+  x.subj = sj ? String(sj[5]) : '';
+  return x;
+}
 function rankIndex(v) { if (v < 0) return -1; for (let i = 0; i < RANKS.length; i++) if (v >= RANKS[i][1]) return i; return RANKS.length - 1; }
 
 /** 純粋関数：受験校リストの行 → 列への配置（同じ日に複数あれば、その日の列を増やす） */
@@ -78,9 +102,10 @@ function readProfile(ss) {
 function buildPaperA() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const src = ss.getSheetByName('受験校リスト');
-  const rows = src.getRange(6, 1, 200, 26).getValues();
+  const ym = readYoko(ss);
+  const rows = src.getRange(6, 1, 200, 26).getValues().map(function (r) { return r[3] ? enrichRow(r, ym) : r; });
   const prof = readProfile(ss);
-  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v7' + JSON.stringify(rows) + JSON.stringify(prof)));
+  const hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, 'v8' + JSON.stringify(rows.map(function (r) { return r.concat([r.subj || '']); })) + JSON.stringify(prof)));
   const props = PropertiesService.getDocumentProperties();
   let sh = ss.getSheetByName(PAPER_SHEET);
   if (sh && props.getProperty('paperHash') === hash) return; // 変更なし
@@ -123,7 +148,7 @@ function buildPaperA() {
     let c = 1 + labW;
     groups.forEach(([g, l]) => {
       set(r, c, g); M(r, c, 1, l.length);
-      l.forEach(s => { set(r + 1, c, s[0]); M(r + 1, c, 4, 1); if (s[3]) blacks.push([r + 5, c, 1, 1]); else set(r + 5, c, on(s, 'k') ? '○' : ''); set(r + 6, c, on(s, 'j') ? '○' : ''); c++; });
+      l.forEach(s => { set(r + 1, c, VT(s[0])); M(r + 1, c, 4, 1); if (s[3]) blacks.push([r + 5, c, 1, 1]); else set(r + 5, c, on(s, 'k') ? '○' : ''); set(r + 6, c, on(s, 'j') ? '○' : ''); c++; });
     });
     boxes.push([r, 1, 7, LW]);
     return r + 7;
@@ -166,19 +191,20 @@ function buildPaperA() {
   // ---- 右：日程表 ----
   set(HR, G0, '試験日'); M(HR, G0, 1, 4);
   FR.forEach(([r, h, t]) => { set(r, G0, t); M(r, G0, h, 4); });
+  const autoSubj = [];
   ['地方試験地', '出願締切日', '合格発表日', '入学手続締切日'].forEach((t, i) => { set(RD + i, G0, t); M(RD + i, G0, 1, 4); });
-  set(R0, G0, '↓難易度（ランク）・得点率↑'); M(R0, G0, RANKS.length, 1);
+  set(R0, G0, VT('↓難易度（ランク）・得点率↑')); M(R0, G0, RANKS.length, 1);
   let sr = R0; SCALE.forEach(s => { set(sr, G0 + 1, s[1]); set(sr, G0 + 2, s[2]); if (s[0] > 1) { M(sr, G0 + 1, s[0], 1); M(sr, G0 + 2, s[0], 1); } sr += s[0]; });
   RANKS.forEach((rk, i) => set(R0 + i, G0 + 3, rk[0]));
   const HT = A.haiten || {}, HL = HT.labels || [], HC = HT.cells || {};
-  set(RS, G0, '入試科目（配点）'); M(RS, G0, 12, 1);
+  set(RS, G0, VT('入試科目（配点）')); M(RS, G0, 12, 1);
   for (let i = 0; i < 12; i++) { set(RS + i, G0 + 1, HL[i] || ''); M(RS + i, G0 + 1, 1, 3); }
   set(RJ, G0, '模試判定'); M(RJ, G0, 2, 1); set(RJ, G0 + 1, '全統共通テスト'); M(RJ, G0 + 1, 1, 3); set(RJ + 1, G0 + 1, '全統記述'); M(RJ + 1, G0 + 1, 1, 3);
   set(HR, C0, '共通テスト利用入試（私立大学）'); M(HR, C0, 1, K);
   p.slots.forEach((s, i) => { if (s.first) { set(HR, D0 + i, (s.d.getDate() === 1 ? (s.d.getMonth() + 1) + '/' : '') + s.d.getDate() + '\n' + wd[s.d.getDay()]); if (s.n > 1) M(HR, D0 + i, 1, s.n); } });
   for (let i = 0; i < E; i++) { const d = p.extra[i] && p.extra[i].d; set(HR, X0 + i, d ? (d.getMonth() + 1) + '/' + d.getDate() + '\n' + wd[d.getDay()] : '3/'); }
   const fill = (c, r) => {
-    FR.forEach(([rr, h, t, col]) => set(rr, c, r[col]));
+    FR.forEach(([rr, h, t, col]) => set(rr, c, VT(r[col])));
     set(RD, c, r[7]); set(RD + 1, c, md(r[8])); set(RD + 2, c, md(r[10])); set(RD + 3, c, md(r[11]));
     const ri = rankIndex(rankScore(r));
     if (ri >= 0) {
@@ -186,7 +212,8 @@ function buildPaperA() {
       if (r[15] !== '' && r[15] != null) { if (ri < RANKS.length - 1) set(R0 + ri + 1, c, '(' + r[15] + ')'); else set(R0 + ri, c, v[R0 + ri - 1][c - 1] + '(' + r[15] + ')'); }
     }
     const hc = HC[[r[3], r[4], r[5], r[6]].join('|')] || [];
-    for (let i = 0; i < 12; i++) if (hc[i]) set(RS + i, c, hc[i]);
+    if (hc.some(function (h) { return h; })) { for (let i = 0; i < 12; i++) if (hc[i]) set(RS + i, c, hc[i]); }
+    else if (r.subj) { set(RS, c, VT(r.subj)); M(RS, c, 12, 1); autoSubj.push(c); }
     set(r[1] === '共テ利用' ? RJ : RJ + 1, c, r[14] || '');
   };
   p.kyotsu.forEach((r, i) => fill(C0 + i, r));
@@ -216,6 +243,7 @@ function buildPaperA() {
   sh.getRange(R0 + RANKS.length - 2, G0 + 1, 2, 2).setVerticalText(true).setFontSize(7);
   sh.getRange(RS, G0, 12, 1).setVerticalText(true); sh.getRange(RJ, G0, 2, 1).setVerticalText(true);
   sh.getRange(HR, C0).setFontWeight('bold');
+  autoSubj.forEach(c => sh.getRange(RS, c, 12, 1).setVerticalText(true).setVerticalAlignment('top').setFontSize(8));
   sh.getRange(RU, C0, 15, NC - C0 + 1).setVerticalText(true).setVerticalAlignment('top');
   sh.getRange(R0, C0, RANKS.length, NC - C0 + 1).setFontSize(10);
   FR.forEach(([r, h]) => sh.getRange(r, C0, h, NC - C0 + 1).mergeVertically());

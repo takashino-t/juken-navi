@@ -269,3 +269,5 @@ details.adv summary::-webkit-details-marker{display:none}
 .ap-top .ap-info{grid-template-columns:repeat(4,minmax(0,1fr))}@media (max-width:700px){.ap-top .ap-info{grid-template-columns:1fr 1fr}}
 a.btn{display:inline-block;text-decoration:none;margin:0 8px 8px 0}
 .apscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -4px}@media (max-width:767px){.apscroll>.apaper{width:1180px;max-width:none}}
+.ap-t td.sja{vertical-align:top;padding-top:3px}.ap-t td.sja .vt{max-height:none;font-size:9.5px}
+.ap-t td.sja{vertical-align:top!important}
