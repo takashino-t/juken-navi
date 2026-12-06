@@ -271,3 +271,24 @@ a.btn{display:inline-block;text-decoration:none;margin:0 8px 8px 0}
 .apscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -4px}@media (max-width:767px){.apscroll>.apaper{width:1180px;max-width:none}}
 .ap-t td.sja{vertical-align:top;padding-top:3px}.ap-t td.sja .vt{max-height:none;font-size:9.5px}
 .ap-t td.sja{vertical-align:top!important}
+/* v1.0.12 種別の色（保護者モードでも同じ色）：試験=青／出願開始=黒／出願締切=赤／合格発表=緑／手続締切=オレンジ。候補（仮）は同じ色の点線枠 */
+.k-ex{--kc:#2D5BE3;--kb:#E6ECFD}.k-as{--kc:#23262E;--kb:#ECEDF0}.k-ad{--kc:#D32F2F;--kb:#FCE8E8}.k-an{--kc:#1E8E4F;--kb:#E2F4EA}.k-pr{--kc:#E2700A;--kb:#FDEFE1}.k-ot{--kc:#7A8090;--kb:#EEF0F3}
+.badge.kb[class*="k-"]{background:var(--kc);color:#fff;font-weight:700}
+.badge.kb.tentb[class*="k-"]{background:var(--kb);color:var(--kc);outline:1.5px dashed var(--kc);outline-offset:-1.5px}
+.evl.k-ex .evn{font-weight:700}.evl.k-ex.tentrow .evn{color:var(--ink)}
+.me[class*="k-"] i{background:var(--kc)}.me.tentb[class*="k-"] i{background:transparent;outline:1.5px dashed var(--kc)}
+.month .mc:has(.k-ex:not(.tentb)) .mn{background:#2D5BE3}
+@media (min-width:768px){
+ .me[class*="k-"]{background:var(--kb);color:var(--kc)}.me.k-ex{background:var(--kc);color:#fff;font-weight:700}
+ .me.tentb[class*="k-"]{background:#fff;color:var(--kc);outline:1.5px dashed var(--kc);outline-offset:-1.5px;font-weight:400}
+ .me[class*="k-"] i{background:none!important;outline:none!important}
+ .month .mc:has(.k-ex:not(.tentb)) .mn{background:none}
+}
+/* A票：横スクロールしても左の項目列を固定 */
+.ap-t th.rl,.ap-t th.rk0,.ap-t th.sc,.ap-t th.rn,.ap-t th.sjn{position:sticky;z-index:2;background:var(--card)}
+.ap-t th.rl.blk{background:var(--ink)}
+.ap-t th.rl,.ap-t th.rk0{left:0}.ap-t th.sc1,.ap-t th.sjn{left:20px}.ap-t th.sc2{left:50px}.ap-t th.rn{left:74px}
+.ap-t th.rn,.ap-t th.sjn,.ap-t th.rl{box-shadow:2px 0 0 var(--ink)}
+.ap-t tr.sj td{font-size:9.5px;font-variant-numeric:tabular-nums}
+.ap-t th.sjn{font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ap-t tr.sj td{font-size:8px;letter-spacing:-.6px;white-space:nowrap}

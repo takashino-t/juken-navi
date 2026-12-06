@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.11', APP_RELEASED = '2026-12-06';
+const APP_VERSION = '1.0.12', APP_RELEASED = '2026-12-07';
 const CHANGELOG = [
+  ['1.0.12', '2026-12-07', 'A票：入試科目を「左に科目名・各大学に配点」に／得点率・偏差値の括弧を縦書き用に／横スクロールで項目列を固定。カレンダー：種類ごとに色分け（試験=青・太字、出願開始=黒、出願締切=赤、合格発表=緑、手続締切=オレンジ、候補も同じ色の点線）。設定：登録日・更新日を日付で表示'],
   ['1.0.11', '2026-12-06', 'シートを読み込めていないときに空の画面を出さず、原因と「ログインし直す」ボタンを表示'],
   ['1.0.10', '2026-12-06', 'A票：縦書きの括弧・長音を縦書き用に／難易度と入試科目を要項データ（河合塾の予想ボーダー・試験科目）から自動記入'],
   ['1.0.9', '2026-12-06', '保護者モードからも要項比較の学部・方式を「候補」として受験校リストに登録できるように（決定は本人だけ）'],
@@ -97,6 +98,7 @@ const device = () => /iPad/.test(navigator.userAgent) ? 'iPad' : /iPhone/.test(n
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const wd = '日月火水木金土';
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
+function fmtDay(v) { if (v === '' || v == null) return '—'; const d = serialToDate(v); return d ? `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日` : String(v); }
 function serialToDate(v) { // シートの日付（シリアル値 or 文字列）→ Date
   if (v === '' || v == null) return null;
   if (typeof v === 'number') return new Date(Math.round((v - 25569) * 864e5) + new Date().getTimezoneOffset() * 6e4);
@@ -454,12 +456,23 @@ function editProfile() {
   st.draft = { 受講科目: sp('受講科目'), 共テ科目: sp('共テ科目'), 志望系統: sp('志望系統'), 志望校: (p.志望校 || '').split('、').join('\n'), 目標時間: String(p.目標時間 || 4) };
   st.editing = true; st.onboard = 0; render();
 }
+/* 種別ごとの色：試験=青（太字）／出願開始=黒→出願締切=赤／合格発表=緑／手続締切=オレンジ */
+const KCLS = { 試験: 'k-ex', 出願開始: 'k-as', 出願締切: 'k-ad', 合格発表: 'k-an', 手続締切: 'k-pr' };
+const kcls = k => KCLS[k] || 'k-ot';
+const KICON = { 試験: '試', 出願開始: '出', 出願締切: '〆', 合格発表: '発', 手続締切: '手' };
+function applyStart(x) { // 出願開始日：要項データの「出願期間」の最初の日付
+  const r = yokoOf(x).find(r => r.item === '出願期間'); if (!r) return null;
+  const t = String(r.val || ''), m = t.match(/(?:(\d{4})年)?\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/); if (!m) return null;
+  const y = m[1] ? +m[1] : (+m[2] >= 4 ? +CFG.TARGET_YEAR - 1 : +CFG.TARGET_YEAR); const d = new Date(y, +m[2] - 1, +m[3]);
+  const end = serialToDate(x[8]); return end && +d >= +end ? null : d;
+}
 /* 予定の抽出（受験校リスト → 試験・出願締切・発表・手続） */
 function events() {
   const ev = [];
   for (const { x } of schoolsAll()) {
     if (x[20] === '辞退') continue;
     const name = `${x[3]} ${x[4] || ''}${x[6] ? '（' + x[6] + '）' : ''}`, tent = isTent(x);
+    const as = applyStart(x); if (as) ev.push({ d: as, k: '出願開始', name, sub: '', tent, x });
     [[2, '試験', ''], [8, '出願締切', x[9] || ''], [10, '合格発表', ''], [11, '手続締切', '']].forEach(([c, k, sub]) => { const d = serialToDate(x[c]); if (d) ev.push({ d, k, name, sub, tent, x }); });
   }
   return ev.sort((a, b) => a.d - b.d);
@@ -633,7 +646,7 @@ const trialBtns = x => x.trial ? `<div style="display:flex;gap:8px;margin-top:6p
 
 /* ---------- 塾提出A票（紙の様式を再現） ---------- */
 const RANKS_A = [['MI', 72.5], ['M', 70], ['0', 67.5], ['1', 65], ['2', 62.5], ['3', 60], ['4', 57.5], ['5', 55], ['6', 52.5], ['7', 50], ['8', 47.5], ['9', 45], ['10', 42.5], ['11', 40], ['12', 37.5], ['13', 35], ['BF', -1e9]];
-const A_SCALE = [[1, '', ''], [2, '90.0', '70'], [2, '80.0', '65'], [2, '70.0', '60'], [2, '60.0', '55'], [2, '50.0', '50'], [2, '40.0', '45'], [2, '30.0', '40'], [2, '<span class="vt">（共通テスト得点率）</span>', '<span class="vt">（偏差値）</span>']];
+const A_SCALE = [[1, '', ''], [2, '90.0', '70'], [2, '80.0', '65'], [2, '70.0', '60'], [2, '60.0', '55'], [2, '50.0', '50'], [2, '40.0', '45'], [2, '30.0', '40'], [2, '<span class="vt">︵共通テスト得点率︶</span>', '<span class="vt">︵偏差値︶</span>']];
 // [表示名, 共テで○にする登録値, 2次・一般で○にする登録値, 共テ欄が黒塗り]
 const A_SUBJ1 = [['英語', [['英語', ['英語R'], ['英語']], ['リスニング', ['英語L'], []]]], ['数学', [['数Ⅰ', [], []], ['数ⅠA', ['数学IA'], ['数学IA']], ['数Ⅱ', [], []], ['数ⅡBC', ['数学IIBC'], ['数学IIBC']], ['数Ⅲ', [], [], 1]]],
   ['国語', [['現代文', ['国語'], ['現代文']], ['古文', ['国語'], ['古文']], ['漢文', ['国語'], ['漢文']]]], ['情報', [['情報Ⅰ', ['情報I'], ['情報']]]], ['その他', [['小論文', [], ['小論文'], 1], ['実技', [], [], 1]]]];
@@ -676,6 +689,24 @@ function diffOf(x) {
   return d ? { dev: avgNum(d[1]), auto: true } : r ? { rate: avgNum(r[1]), auto: true } : {};
 }
 /* 入試科目（配点）：要項データの「試験科目・配点」 */
+/* 試験科目・配点の文から「科目→配点」を取り出す（例：英語150・国語100・数学か日本史100（計350）） */
+function parseHaiten(t) {
+  t = String(t || ''); if (!t) return null;
+  const map = {}, tot = t.match(/計\s*(\d+)/);
+  const s = t.replace(/（[^（）]*）|\([^()]*\)/g, '');
+  if (/^共通テストのみ/.test(s)) { if (tot) map['共通テスト'] = +tot[1]; }
+  else s.split(/[・、，,＋+／\/：:]/).forEach(tok => { const m = tok.trim().match(/^(.+?)\s*(\d+)$/); if (!m || /から|各|計/.test(m[1])) return; const l = m[1].replace(/か/g, '/'); if (l.length <= 8 && map[l] == null) map[l] = +m[2]; });
+  if (tot) map[map['共通テスト'] != null && /2次|二次|個別/.test(s) ? '2次計' : '計'] = +tot[1];
+  return Object.keys(map).length ? { map } : null;
+}
+const H_ORDER = ['共通テスト', '英語', '国語', '数学', '数学/日本史', '数学/国語', '日本史', '地歴公民', '総合問題', '小論文'];
+function haitenLabels(list) { // 全大学の科目名を、よく使う順にまとめる（最大12行、最後は「計」）
+  const seen = []; list.forEach(h => h && Object.keys(h.map).forEach(k => { if (!/計$/.test(k) && !seen.includes(k)) seen.push(k); }));
+  const rk = k => { const i = H_ORDER.indexOf(k); return i < 0 ? 99 : i; };
+  const ls = seen.sort((a, b) => rk(a) - rk(b) || seen.indexOf(a) - seen.indexOf(b)).slice(0, 10);
+  ['2次計', '計'].forEach(t => { if (list.some(h => h && h.map[t] != null)) ls.push(t); });
+  return ls;
+}
 const subjOf = x => { const r = yokoOf(x).find(r => r.item === '試験科目・配点' || r.item === '入試科目'); return r ? String(r.val || '') : ''; };
 function paperA() {
   const p = placeA(), K = Math.max(10, p.kyotsu.length), E = Math.max(2, p.extra.length), Y = +CFG.TARGET_YEAR, A = aLoad();
@@ -702,11 +733,14 @@ function paperA() {
     return ri === s + 1 && o ? `<small class="ord">${o}</small>` : '';
   };
   let sc = 0; const scaleAt = {}; A_SCALE.forEach(a => { scaleAt[sc] = a; sc += a[0]; });
-  const rankRows = RANKS_A.map(([r], ri) => `<tr class="rk">${ri === 0 ? `<th class="rk0" rowspan="${R}"><span class="vt">${vtext('↓難易度（ランク）・得点率↑')}</span></th>` : ''}${scaleAt[ri] ? `<th class="sc" rowspan="${scaleAt[ri][0]}">${scaleAt[ri][1]}</th><th class="sc" rowspan="${scaleAt[ri][0]}">${scaleAt[ri][2]}</th>` : ''}<th class="rn">${r}</th>${tds(c => rcell(c, ri))}</tr>`).join('');
+  const rankRows = RANKS_A.map(([r], ri) => `<tr class="rk">${ri === 0 ? `<th class="rk0" rowspan="${R}"><span class="vt">${vtext('↓難易度（ランク）・得点率↑')}</span></th>` : ''}${scaleAt[ri] ? `<th class="sc sc1" rowspan="${scaleAt[ri][0]}">${scaleAt[ri][1]}</th><th class="sc sc2" rowspan="${scaleAt[ri][0]}">${scaleAt[ri][2]}</th>` : ''}<th class="rn">${r}</th>${tds(c => rcell(c, ri))}</tr>`).join('');
   // 入力欄（編集モードで入力、それ以外は表示）
   const inp = (path, v, cls = '') => aEdit ? `<input class="ai ${cls}" data-a="${path}" value="${esc(v ?? '')}">` : esc(v ?? '');
   const H = A.haiten || {}, HL = H.labels || [], HC = H.cells || {};
-  const subjRows = [...Array(12)].map((_, i) => `<tr class="sj">${i === 0 ? `<th class="rk0" rowspan="12"><span class="vt">${vtext('入試科目（配点）')}</span></th>` : ''}<th class="sjn" colspan="3">${inp(`haiten.labels.${i}`, HL[i])}</th>${cols.map(c => { const ax = c.x && !aEdit && !(HC[aKey(c.x)] || []).some(v => v !== '' && v != null) ? subjOf(c.x) : ''; if (ax) return i === 0 ? `<td class="${cc(c)} sja" rowspan="12"><span class="vt">${esc(vtext(ax))}</span></td>` : ''; return `<td class="${cc(c)}">${c.x ? inp(`haiten.cells.${aKey(c.x)}.${i}`, (HC[aKey(c.x)] || [])[i], 'n') : ''}</td>`; }).join('')}</tr>`).join('');
+  const hz = c => c.x ? parseHaiten(subjOf(c.x)) : null;
+  const autoL = haitenLabels(cols.map(hz)), manualL = HL.some(v => v), LBL = [...Array(12)].map((_, i) => manualL ? HL[i] || '' : autoL[i] || '');
+  const hval = (c, i) => { const m = (HC[aKey(c.x)] || [])[i]; if (m !== '' && m != null) return m; const h = hz(c); return h && LBL[i] && h.map[LBL[i]] != null ? h.map[LBL[i]] : ''; };
+  const subjRows = [...Array(12)].map((_, i) => `<tr class="sj">${i === 0 ? `<th class="rk0" rowspan="12"><span class="vt">${vtext('入試科目（配点）')}</span></th>` : ''}<th class="sjn" colspan="3">${inp(`haiten.labels.${i}`, LBL[i])}</th>${cols.map(c => `<td class="${cc(c)}">${c.x ? inp(`haiten.cells.${aKey(c.x)}.${i}`, hval(c, i), 'n') : ''}</td>`).join('')}</tr>`).join('');
   const judge = ['全統共通テスト', '全統記述'].map((t, i) => `<tr class="jd">${i === 0 ? `<th class="rk0" rowspan="2"><span class="vt">模試判定</span></th>` : ''}<th class="sjn" colspan="3">${t}</th>${tds(c => (c.x[1] === '共テ利用') === (i === 0) ? esc(c.x[14] || '') : '')}</tr>`).join('');
   // 学習科目：登録内容から自動で○、編集モードでタップして変更
   const prof = st.data.profile, kt = (prof.共テ科目 || '').split('、'), jk = (prof.受講科目 || '').split('、'), SO = A.subj || {};
@@ -755,7 +789,7 @@ function aSave() {
 
 /* ---------- カレンダー（月・週・行・A票） ---------- */
 function evLine(e, withDate) { // 種別バッジ（幅をそろえて左寄せ）｜名前｜あと○日（右寄せ）
-  return `<div class="evl ${withDate ? '' : 'nod'} ${e.tent ? 'tentrow' : ''}">${withDate ? `<span class="evd"><span>${e.d.getMonth() + 1}/</span><b>${e.d.getDate()}</b><small>${wd[e.d.getDay()]}</small></span>` : ''}<span class="badge kb ${e.k.includes('締切') ? 'warn' : e.k === '試験' ? '' : 'gray'} ${e.tent ? 'tentb' : ''}">${e.k}${e.tent ? '<small>仮</small>' : ''}</span><span class="evn">${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''}</span><span class="evr">${limTag(e.d)}</span></div>`;
+  return `<div class="evl ${withDate ? '' : 'nod'} ${e.tent ? 'tentrow' : ''} ${kcls(e.k)}">${withDate ? `<span class="evd"><span>${e.d.getMonth() + 1}/</span><b>${e.d.getDate()}</b><small>${wd[e.d.getDay()]}</small></span>` : ''}<span class="badge kb ${kcls(e.k)} ${e.tent ? 'tentb' : ''}">${e.k}${e.tent ? '<small>仮</small>' : ''}</span><span class="evn">${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''}</span><span class="evr">${limTag(e.d)}</span></div>`;
 }
 let calView = localStorage.getItem('jn_calview') || 'row', calM = null, calW = null;
 function dayRow(x, ev, t0, showMonth) { // 1日＝1行。日付と1件目を上でそろえ、同じ日の予定は下に並べる
@@ -766,7 +800,7 @@ function renderCal() {
   header(TAB_TITLE.cal, examCount());
   const ev = events(), t0 = today0();
   const seg = `<div class="seg">${[['month', '月'], ['week', '週'], ['row', '予定一覧'], ['ahyo', '塾提出A票']].map(([k, n]) => `<button class="${calView === k ? 'on' : ''}" onclick="calView='${k}';localStorage.setItem('jn_calview','${k}');render()">${n}</button>`).join('')}</div>`;
-  const badge = e => `<span class="badge ${e.k.includes('締切') ? 'warn' : e.k === '試験' ? '' : 'gray'}">${e.k}</span>${e.tent ? ' <span class="badge gray">仮</span>' : ''}`;
+  const badge = e => `<span class="badge kb ${kcls(e.k)} ${e.tent ? 'tentb' : ''}">${e.k}${e.tent ? '<small>仮</small>' : ''}</span>`;
   const evRow = e => `<div class="row ${e.tent ? 'tentrow' : ''}" style="${e.d < t0 ? 'opacity:.45' : ''}"><div>${badge(e)} ${esc(e.name)} <span class="muted">${esc(e.sub)}</span></div><div style="text-align:right;white-space:nowrap"><b>${md(e.d)}</b><br>${limTag(e.d)}</div></div>`;
   const empty = '<section class="card"><p class="muted">まだ日程がありません。受験校リスト（シート）に入力すると表示されます。</p></section>';
   let body = '';
@@ -778,7 +812,7 @@ function renderCal() {
     let g = [...'月火水木金土日'].map((d, i) => `<div class="h ${i === 5 ? 'sat' : i === 6 ? 'sun' : ''}">${d}</div>`).join('') + '<div class="pad"></div>'.repeat(first);
     for (let d = 1; d <= last; d++) {
       const es = inM.filter(e => e.d.getDate() === d), dow = new Date(y, m, d).getDay(), isT = +new Date(y, m, d) === +t0;
-      g += `<div class="mc ${isT ? 'td' : ''}"><span class="mn ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}">${d}</span>${es.slice(0, 3).map(e => `<span class="me ${e.k === '試験' ? 'k-ex' : e.k.includes('締切') ? 'k-dl' : 'k-ot'} ${e.tent ? 'tentb' : ''}"><i>${e.k === '試験' ? '試' : e.k === '出願締切' ? '出' : e.k === '合格発表' ? '発' : '手'}</i><em>${esc(e.x[3].replace(/大学$/, ''))}</em></span>`).join('')}${es.length > 3 ? `<span class="more">+${es.length - 3}</span>` : ''}</div>`;
+      g += `<div class="mc ${isT ? 'td' : ''}"><span class="mn ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}">${d}</span>${es.slice(0, 3).map(e => `<span class="me ${kcls(e.k)} ${e.tent ? 'tentb' : ''}"><i>${KICON[e.k] || '・'}</i><em>${esc(e.x[3].replace(/大学$/, ''))}</em></span>`).join('')}${es.length > 3 ? `<span class="more">+${es.length - 3}</span>` : ''}</div>`;
     }
     body = `<section class="card mcard"><h2><button class="plain" onclick="calM=new Date(${y},${m - 1},1);render()">‹</button>${y}年${m + 1}月<button class="plain" onclick="calM=new Date(${y},${m + 1},1);render()">›</button></h2><div class="month">${g}</div></section>
       <section class="card mlist">${inM.length ? inM.map(e => evLine(e, true)).join('') : '<p class="muted">予定なし</p>'}</section>`;
@@ -1155,7 +1189,7 @@ function renderSettings() {
     ${b[1] ? `<div class="row"><span>最新のコピー</span><a href="${esc(b[1])}" target="_blank" rel="noopener">開く</a></div>` : ''}
     ${b[2] ? `<div class="row"><span>バックアップフォルダ</span><a href="${esc(b[2])}" target="_blank" rel="noopener">開く</a></div>` : ''}
     <p class="muted">毎日のコピー（${esc(b[3] || 30)}日分）と毎週のExcel版を、Googleドライブの「受験管理/バックアップ」に自動保存します。</p></section>
-  <section class="card"><h2>登録内容</h2>${['受講科目', '共テ科目', '志望系統', '志望校', '目標時間', '登録日', '更新日'].map(k => `<div class="row"><span class="muted">${k}</span><span style="text-align:right">${esc(st.data.profile[k] || '—')}</span></div>`).join('')}<button class="ghost" onclick="editProfile()">変更する</button></section>
+  <section class="card"><h2>登録内容</h2>${['受講科目', '共テ科目', '志望系統', '志望校', '目標時間', '登録日', '更新日'].map(k => `<div class="row"><span class="muted">${k}</span><span style="text-align:right">${esc(k === '登録日' || k === '更新日' ? fmtDay(st.data.profile[k]) : st.data.profile[k] || '—')}</span></div>`).join('')}<button class="ghost" onclick="editProfile()">変更する</button></section>
   ${adviceCard()}
   ${viewer() ? `<section class="card"><h2>保護者モード</h2><p class="muted">本人の受験校（候補・決定）は変更できません。見つけた学部は「本人に提案」で届けます。本人の勉強時間は、本人が共有を選んだ範囲（初期値：週の合計）だけ表示されます。</p><button class="ghost" onclick="localStorage.removeItem('jn_viewer');render()">保護者モードをやめる</button></section>` : ''}
   <section class="card"><button class="plain" onclick="go('home')">‹ Todayへ戻る</button></section>`;
