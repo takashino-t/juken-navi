@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.16', APP_RELEASED = '2026-12-11';
+const APP_VERSION = '1.0.17', APP_RELEASED = '2026-12-11';
 const CHANGELOG = [
+  ['1.0.17', '2026-12-11', '更新直後に画面のデザインが読み込めず文字だけの表示になることがある不具合を修正（読み込めていなければ自動で取り直し、直らなければ古いキャッシュを消して開き直す）'],
   ['1.0.16', '2026-12-11', '塾提出A票：受験校が増えても画面幅に縮めず、各列に読める幅を確保（大学名・学部・方式・日付を省略しない）。はみ出す分は記載欄だけ横スクロールし、左の項目列は固定'],
   ['1.0.15', '2026-12-11', '受験校リストの重複行（同じ大学・学部・学科・方式）を自動で「辞退」にし、カレンダーの重複予定も消えるように'],
   ['1.0.14', '2026-12-11', '右上の「共通テストまで」が異常な日数になる不具合を修正。受験校リストの同じ方式の重複行は1件にまとめて表示し、重複して追加されないように。保護者画面の勉強時間に今週の行を表示。保存済みの時刻を最新の読み込み・保存に'],
@@ -1270,6 +1271,21 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 takeRedirectToken();
 render();
 checkUpdate();
+/* 画面のデザイン（styles.css）が読み込めていないときは自動で取り直す。直らなければキャッシュを消して1回だけ開き直す */
+const cssOK = () => getComputedStyle(document.documentElement).getPropertyValue('--css-ok').trim() === '1';
+async function healCSS(n = 0) {
+  if (cssOK()) { sessionStorage.removeItem('jn_cssfix'); return; }
+  try {
+    const r = await fetch('styles.css?r=' + Date.now(), { cache: 'no-store' }), t = r.ok ? await r.text() : '';
+    if (t.includes('--css-ok')) { let el = document.getElementById('cssFix'); if (!el) { el = document.createElement('style'); el.id = 'cssFix'; document.head.appendChild(el); } el.textContent = t; if (cssOK()) return; }
+  } catch { }
+  if (n < 3) return setTimeout(() => healCSS(n + 1), 1500 * (n + 1));
+  if (sessionStorage.getItem('jn_cssfix')) return;
+  sessionStorage.setItem('jn_cssfix', '1');
+  try { for (const k of await caches.keys()) await caches.delete(k); for (const g of (await navigator.serviceWorker?.getRegistrations()) || []) await g.unregister(); } catch { }
+  location.reload();
+}
+healCSS(); addEventListener('load', () => healCSS()); document.addEventListener('visibilitychange', () => { if (!document.hidden) healCSS(); });
 if (session() && st.tab !== "focus") tick();
 /* ログインが切れていたら、開いたときに自動で再接続（10分に1回まで。同意済みなら画面操作なしで戻る） */
 function autoReauth() {
