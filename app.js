@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.13', APP_RELEASED = '2026-12-07';
+const APP_VERSION = '1.0.14', APP_RELEASED = '2026-12-11';
 const CHANGELOG = [
+  ['1.0.14', '2026-12-11', '右上の「共通テストまで」が異常な日数になる不具合を修正。受験校リストの同じ方式の重複行は1件にまとめて表示し、重複して追加されないように。保護者画面の勉強時間に今週の行を表示。保存済みの時刻を最新の読み込み・保存に'],
   ['1.0.13', '2026-12-07', '要項比較：受験校リストの候補・決定は常に選択中として表示（候補／決定の印つき）。候補をタップすると「候補から外す」'],
   ['1.0.12', '2026-12-07', 'A票：入試科目を「左に科目名・各大学に配点」に／得点率・偏差値の括弧を縦書き用に／横スクロールで項目列を固定。カレンダー：種類ごとに色分け（試験=青・太字、出願開始=黒、出願締切=赤、合格発表=緑、手続締切=オレンジ、候補も同じ色の点線）。設定：登録日・更新日を日付で表示。試験の「仮／決」ボタンで、決定した場合の全体を端末内で試せるように'],
   ['1.0.11', '2026-12-06', 'シートを読み込めていないときに空の画面を出さず、原因と「ログインし直す」ボタンを表示'],
@@ -174,7 +175,8 @@ async function readAll() {
   const r = await api(`/values:batchGet?${q}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`);
   const v = i => r.valueRanges[i].values || [];
   const d = st.data;
-  d.schools = v(0).map((x, i) => ({ row: i + 6, x })).filter(o => o.x[3]);
+  const all = v(0).map((x, i) => ({ row: i + 6, x })).filter(o => o.x[3]);
+  d.schools = dedupeSchools(all); d.dupRows = all.filter(o => !d.schools.includes(o) && o.x[20] !== '辞退').map(o => o.row);
   d.profile = Object.fromEntries(v(1).filter(x => x[0]).map(x => [x[0], x[1] ?? '']));
   d.sheetStudy = v(2).map(x => ({ id: x[0], date: x[1], start: x[2], min: +x[3] || 0, subj: x[4], kind: x[5], memo: x[6] })).filter(x => x.id);
   d.study = [];
@@ -273,7 +275,7 @@ function applyLocal(op) { // 送信前でも画面に即反映
   if (op.type === 'suggest') d.proposals.push({ row: 0, date: op.at.slice(0, 10), ...op.p, url: '', state: '未確認' });
   if (op.type === 'proc') { d.procs ||= []; const o = d.procs.find(o => o.key === op.p.key && o.item === op.p.item); if (o) o.done = op.p.done; else d.procs.push({ ...op.p }); }
   if (op.type === 'status') { const o = d.schools.find(o => o.row === op.row); if (o) o.x[20] = op.state; }
-  if (op.type === 'addSchool') { const a = op.s, x = []; x[1] = a.kubun; x[2] = a.exam; x[3] = a.univ; x[4] = a.fac; x[5] = a.dep; x[6] = a.way; x[8] = a.apply; x[10] = a.ann; x[11] = a.proc; x[16] = a.pos; x[20] = a.state; d.schools.push({ row: 0, x }); }
+  if (op.type === 'addSchool' && !st.data.schools.some(o => skey(o.x) === [op.s.univ, op.s.fac, op.s.dep, op.s.way].map(v => v || '').join('｜') && o.x[20] !== '辞退')) { const a = op.s, x = []; x[1] = a.kubun; x[2] = a.exam; x[3] = a.univ; x[4] = a.fac; x[5] = a.dep; x[6] = a.way; x[8] = a.apply; x[10] = a.ann; x[11] = a.proc; x[16] = a.pos; x[20] = a.state; d.schools.push({ row: 0, x }); }
   save(LS.cache, d);
 }
 let flushing = false;
@@ -312,10 +314,12 @@ async function send(op) {
     return op.rows.length ? put('共有_勉強時間!A2', op.rows) : null;
   }
   if (op.type === 'addSchool') { // 受験校リストの空き行へ追加（要項の日付が読み取れた分も記入）
-    const r = await api('/values/' + encodeURIComponent('受験校リスト!D6:D205'));
-    const vals = r.values || []; let i = vals.findIndex(x => !x[0]); if (i < 0) i = vals.length;
+    const r = await api('/values/' + encodeURIComponent('受験校リスト!D6:U205'));
+    const vals = r.values || [], a = op.s, k = [a.univ, a.fac, a.dep, a.way].map(v => v || '').join('｜');
+    if (vals.some(x => x[0] && [x[0], x[1], x[2], x[3]].map(v => v || '').join('｜') === k && x[17] !== '辞退')) return null; // 同じ方式が既にある（別端末・二重送信）なら追加しない
+    let i = vals.findIndex(x => !x[0]); if (i < 0) i = vals.length;
     if (i >= 200) throw new Error('受験校リストが満杯です');
-    const row = 6 + i, a = op.s, data = [
+    const row = 6 + i, data = [
       { range: `受験校リスト!D${row}:G${row}`, values: [[a.univ, a.fac, a.dep, a.way]] },
       { range: `受験校リスト!U${row}`, values: [[a.state]] },
       { range: `受験校リスト!X${row}`, values: [['要項比較から追加 ' + op.at.slice(0, 10)]] }];
@@ -368,10 +372,13 @@ async function checkUpdate() { // 公開中の版と比べ、古ければお知�
   try { const r = await fetch('version.json?t=' + Date.now(), REL); if (!r.ok) return; const v = await r.json(); st.latest = v; st.latestAt = nowStr(); st.newVer = v.version !== APP_VERSION ? v : null; render(); } catch { }
 }
 async function applyUpdate() { try { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); } catch { } location.reload(); }
-function countTarget() { const p = st.data.profile; return { name: p.カウント名 || '共通テスト', date: p.カウント日 || CFG.EXAM_DATE }; }
+function countTarget() { // カウント日はシートで日付（シリアル値）に変わるため、必ず YYYY-MM-DD に直して使う
+  const p = st.data.profile, d = serialToDate(p.カウント日) || serialToDate(CFG.EXAM_DATE);
+  return { name: p.カウント名 || '共通テスト', date: ymd(d) };
+}
 function examCount() {
   const t = countTarget();
-  const days = Math.ceil((new Date(String(t.date).slice(0, 10) + 'T00:00:00') - new Date(ymd(new Date()) + 'T00:00:00')) / 864e5);
+  const days = Math.round((new Date(t.date + 'T00:00:00') - today0()) / 864e5);
   return days >= 0 && !isNaN(days) ? `<button class="count plain" onclick="go('settings')" aria-label="カウントダウンの設定"><p>${esc(t.name)}まで</p><b>${days}<span style="font-size:14px">日</span></b></button>` : '';
 }
 function render() {
@@ -390,7 +397,7 @@ function render() {
 function syncBadge() {
   const q = st.queue.length;
   const cls = st.demo ? 'off' : q ? 'wait' : 'ok';
-  const txt = st.demo ? 'デモ表示（保存されません）' : q ? `送信待ち ${q}件` : `保存済み ${st.meta.lastWrite || st.meta.lastRead || ''}`;
+  const txt = st.demo ? 'デモ表示（保存されません）' : q ? `送信待ち ${q}件` : `保存済み ${[st.meta.lastWrite, st.meta.lastRead].filter(Boolean).sort().pop() || ''}`;
   const login = !st.demo && !authed() ? ` <button class="plain" onclick="signIn(true)">再接続</button>` : '';
   return `<p class="muted" style="margin:0"><span class="status-dot ${cls === 'ok' ? '' : cls}"></span>${esc(txt)}${login} <button class="plain" onclick="go('settings')">保存状況 ›</button></p>`;
 }
@@ -596,7 +603,8 @@ function renderHome() {
   const adv = st.data.advice.filter(a => a.show === '表示');
   const a = adv.length ? adv[new Date().getDate() % adv.length] : null;
   const kindCls = k => k === '出願締切' || k === '手続締切' ? 'warn' : k === '試験' ? '' : 'gray';
-  const sh = st.data.shared || [], shKind = sh[0]?.kind;
+  const sh0 = st.data.shared || [], shKind = sh0[0]?.kind, mon = new Date(today0()); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+  const cur = shKind === '週' ? ymd(mon) : ymd(today0()), sh = sh0.length && !sh0.some(r => r.date === cur) ? sh0.concat([{ kind: shKind, date: cur, min: 0 }]) : sh0;
   const sharedCard = !viewer() ? '' : sh.length ? `<section class="card"><h2>本人の勉強時間 <small>${shKind === '週' ? '週ごとの合計' : '日ごとの合計'}（本人が共有）</small></h2>${sh.slice(-8).reverse().map(r => `<div class="row"><span>${md(new Date(r.date + 'T00:00:00'))}${shKind === '週' ? '〜の週' : ''}</span><b>${hmStr(r.min)}</b></div>`).join('')}</section>` : '';
   $('#view').innerHTML = viewer() ? `${sharedCard}
   <section class="card"><h2>近い予定 <small><a href="#" onclick="go('cal');return false">すべて</a></small></h2>
@@ -625,6 +633,11 @@ function simToggle(k) { const o = schoolsAll().find(o => aKey(o.x) === k); if (!
 function simReset() { SIM = {}; save('jn_sim', SIM); render(); }
 const simN = () => Object.keys(SIM).filter(k => schoolsAll().some(o => aKey(o.x) === k)).length;
 const simBtn = x => `<button class="simb ${isTent(x) ? '' : 'on'}" data-k="${esc(aKey(x))}" onclick="event.stopPropagation();simToggle(this.dataset.k)" aria-label="仮と決定の切り替え">${isTent(x) ? '仮' : '決'}</button>`;
+function dedupeSchools(list) { // 同じ大学｜学部｜学科｜方式が複数行あっても表示は1件（決定＞候補＞辞退、同順位は上の行）
+  const rank = x => x[20] === '辞退' ? 0 : realTent(x) ? 1 : 2, best = {};
+  list.forEach(o => { const k = skey(o.x); if (!best[k] || rank(o.x) > rank(best[k].x)) best[k] = o; });
+  return list.filter(o => best[skey(o.x)] === o);
+}
 function skey(x) { return [x[3], x[4], x[5], x[6]].map(v => v || '').join('｜'); }
 function today0() { return new Date(ymd(new Date()) + 'T00:00:00'); }
 function daysTo(d) { return d ? Math.round((d - today0()) / 864e5) : null; }
@@ -1193,6 +1206,7 @@ function renderSettings() {
     <div class="row"><span>正本</span><a href="${sheetUrl}" target="_blank" rel="noopener">開く</a></div>
     <div class="row"><span>最終読み込み</span><span>${esc(st.meta.lastRead || '—')}</span></div>
     <div class="row"><span>最終保存</span><span>${esc(st.meta.lastWrite || '—')}</span></div>
+    ${(st.data.dupRows || []).length ? `<div class="row"><span>受験校リストの重複行</span><span><span class="badge warn">${st.data.dupRows.join('・')}行目</span></span></div>` : ''}
     <div class="row"><span>送信待ち</span><span>${st.queue.length ? `<span class="badge warn">${st.queue.length}件</span>` : '<span class="badge ok">なし</span>'}</span></div>
     ${st.meta.lastError ? `<div class="row"><span>直近のエラー</span><span class="muted" style="text-align:right">${esc(st.meta.lastError)}</span></div>` : ''}
     <p class="muted">送信待ちは端末内に保管され、通信が戻ると自動で送ります。記録は送信に成功するまで消えません。</p>
@@ -1200,7 +1214,7 @@ function renderSettings() {
   <section class="card"><h2>表示</h2><label class="sw"><span>Todayに山登りを表示</span><input type="checkbox" ${localStorage.getItem('jn_mtn') === '1' ? 'checked' : ''} onchange="localStorage.setItem('jn_mtn',this.checked?'1':'0')"></label></section>
   <section class="card"><h2>カウントダウンと目標</h2>
     <label>右上に表示する名前</label><input id="cdName" value="${esc(countTarget().name)}" placeholder="例：共通テスト／第一志望の試験">
-    <label>日付</label><input id="cdDate" type="date" value="${esc(String(countTarget().date).slice(0, 10))}">
+    <label>日付</label><input id="cdDate" type="date" value="${esc(countTarget().date)}">
     <label>1日の勉強時間の目標</label><select id="cdGoal">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(h => `<option ${h === goalMin() / 60 ? 'selected' : ''} value="${h}">${h}時間</option>`).join('')}</select>
     <div style="display:flex;gap:8px;margin-top:12px"><button style="flex:1" onclick="saveCount()">保存</button><button class="ghost" onclick="$('#cdName').value='共通テスト';$('#cdDate').value=CFG.EXAM_DATE">共通テストに戻す</button></div></section>
   <section class="card"><h2>自動バックアップ <small>共有データ</small></h2>
