@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.15', APP_RELEASED = '2026-12-11';
+const APP_VERSION = '1.0.16', APP_RELEASED = '2026-12-11';
 const CHANGELOG = [
+  ['1.0.16', '2026-12-11', '塾提出A票：受験校が増えても画面幅に縮めず、各列に読める幅を確保（大学名・学部・方式・日付を省略しない）。はみ出す分は記載欄だけ横スクロールし、左の項目列は固定'],
   ['1.0.15', '2026-12-11', '受験校リストの重複行（同じ大学・学部・学科・方式）を自動で「辞退」にし、カレンダーの重複予定も消えるように'],
   ['1.0.14', '2026-12-11', '右上の「共通テストまで」が異常な日数になる不具合を修正。受験校リストの同じ方式の重複行は1件にまとめて表示し、重複して追加されないように。保護者画面の勉強時間に今週の行を表示。保存済みの時刻を最新の読み込み・保存に'],
   ['1.0.13', '2026-12-07', '要項比較：受験校リストの候補・決定は常に選択中として表示（候補／決定の印つき）。候補をタップすると「候補から外す」'],
@@ -796,12 +797,12 @@ function paperA() {
   <div class="ap-note">★下書き用。受験を検討している大学も全て記入　★科目・日程・資格は必ず各大学HP等で確認</div>
   <div class="ap-due"><span class="ap-act">${btns}</span>提出締切日：12月15日</div>
   ${aEdit ? `<div class="ap-info">${A_INFO.map(([k, n]) => `<label><small>${n}</small><input class="ai" data-a="info.${k}" value="${esc(IF[k] || '')}"></label>`).join('')}</div>` : filled.length ? `<div class="ap-inl">${filled.map(([k, n]) => `<span><small>${n}</small>${esc(IF[k])}</span>`).join('')}</div>` : ''}</div>`;
-  const N = cols.length;
+  const N = cols.length, CW = cols.map(c => c.x ? 38 : 22), TW = 100 + CW.reduce((a, b) => a + b, 0); /* 受験校のある列は判読できる幅を確保し、はみ出す分は横スクロール */
   return `<section class="card apaper${aEdit ? ' editing' : ''}">${top}<div class="ap-body">${left}
-  <div class="ap-grid"><table class="ap-t" style="--n:${N}"><colgroup><col style="width:20px"><col style="width:30px"><col style="width:24px"><col style="width:26px">${'<col>'.repeat(N)}</colgroup>
+  <div class="ap-grid"><table class="ap-t" style="--n:${N};width:${TW}px"><colgroup><col style="width:20px"><col style="width:30px"><col style="width:24px"><col style="width:26px">${CW.map(w => `<col style="width:${w}px">`).join('')}</colgroup>
   <tr class="hd"><th class="rl blk" colspan="4"><span class="vt">試験日</span></th>${head}</tr>
   ${row('<span class="vt">大学名</span>', c => `${aEdit ? '' : simBtn(c.x)}${vt(c.x[3])}`, 'tall', 'blk')}${row('<span class="vt">学部</span>', c => vt(c.x[4]), 'tall', 'blk')}${row('<span class="vt">学科</span>', c => vt(c.x[5]), 'tall', 'blk')}${row('<span class="vt">方式</span>', c => vt(c.x[6]), 'mid', 'blk')}
-  ${row('地方試験地', c => esc(c.x[7] || ''), 'small')}${row('出願締切日', c => dd(c.x[8]), 'small')}${row('合格発表日', c => dd(c.x[10]), 'small')}${row('入学手続締切日', c => dd(c.x[11]), 'small')}
+  ${row('地方試験地', c => esc(c.x[7] || ''), 'small wrap')}${row('出願締切日', c => dd(c.x[8]), 'small')}${row('合格発表日', c => dd(c.x[10]), 'small')}${row('入学手続締切日', c => dd(c.x[11]), 'small')}
   ${rankRows}${subjRows}${judge}</table></div></div></section>`;
 }
 let aDraft = null;
@@ -862,14 +863,14 @@ function renderCal() {
     let prevM = -1;
     body = days.length ? `<section class="card daylist">${days.map(v => { const d = new Date(v), first = d.getMonth() !== prevM; prevM = d.getMonth(); return dayRow(d, ev, t0, first); }).join('')}</section>` : empty;
   } else {
-    body = `<div class="apscroll">${paperA()}</div>`; /* iPhoneでも紙のA票様式そのものを表示（横スクロール・ピンチで拡大） */
+    body = `<div class="apscroll">${paperA()}</div>`; /* 表は縮小せず、記載欄だけ横スクロール */
   }
   const sn = simN(), simBar = sn ? `<div class="simbar"><span>仮⇔決定を${sn}件切り替えて表示中（この端末だけ）</span><button class="plain" onclick="simReset()">元に戻す</button></div>` : '';
   $('#view').innerHTML = seg + simBar + body;
   fitA();
 }
-/* 狭い画面では紙のA票全体を画面幅に縮小して表示（ピンチで拡大できる） */
-function fitA() { const w = $('.apscroll'), a = w && w.querySelector('.apaper'); if (!a) return; a.style.zoom = ''; if (innerWidth >= 768) return; a.style.zoom = Math.min(1, w.clientWidth / 1180); }
+/* v1.0.16 画面幅への縮小はやめ、A票の表だけを横スクロール（左の項目列は固定） */
+function fitA() { const a = $('.apscroll .apaper'); if (!a) return; a.style.zoom = ''; const g = a.querySelector('.ap-grid'), sl = g ? g.scrollLeft : 0; if (g) g.scrollLeft = 0; if (g) a.querySelectorAll('.ap-t th.rl,.ap-t th.rk0,.ap-t th.sc,.ap-t th.rn,.ap-t th.sjn').forEach(th => { th.style.left = ''; th.style.position = 'static'; th.style.left = (th.getBoundingClientRect().left - g.getBoundingClientRect().left - g.clientLeft) + 'px'; th.style.position = ''; }); if (g) g.scrollLeft = sl; } /* 固定列の位置を実寸で合わせ、すき間から下の欄が透けないように */
 addEventListener('resize', () => { if (st.tab === 'cal' && calView === 'ahyo') fitA(); });
 let planView = 'list';
 function renderPlan() {
