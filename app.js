@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.14', APP_RELEASED = '2026-12-11';
+const APP_VERSION = '1.0.15', APP_RELEASED = '2026-12-11';
 const CHANGELOG = [
+  ['1.0.15', '2026-12-11', '受験校リストの重複行（同じ大学・学部・学科・方式）を自動で「辞退」にし、カレンダーの重複予定も消えるように'],
   ['1.0.14', '2026-12-11', '右上の「共通テストまで」が異常な日数になる不具合を修正。受験校リストの同じ方式の重複行は1件にまとめて表示し、重複して追加されないように。保護者画面の勉強時間に今週の行を表示。保存済みの時刻を最新の読み込み・保存に'],
   ['1.0.13', '2026-12-07', '要項比較：受験校リストの候補・決定は常に選択中として表示（候補／決定の印つき）。候補をタップすると「候補から外す」'],
   ['1.0.12', '2026-12-07', 'A票：入試科目を「左に科目名・各大学に配点」に／得点率・偏差値の括弧を縦書き用に／横スクロールで項目列を固定。カレンダー：種類ごとに色分け（試験=青・太字、出願開始=黒、出願締切=赤、合格発表=緑、手続締切=オレンジ、候補も同じ色の点線）。設定：登録日・更新日を日付で表示。試験の「仮／決」ボタンで、決定した場合の全体を端末内で試せるように'],
@@ -176,7 +177,7 @@ async function readAll() {
   const v = i => r.valueRanges[i].values || [];
   const d = st.data;
   const all = v(0).map((x, i) => ({ row: i + 6, x })).filter(o => o.x[3]);
-  d.schools = dedupeSchools(all); d.dupRows = all.filter(o => !d.schools.includes(o) && o.x[20] !== '辞退').map(o => o.row);
+  d.schools = dedupeSchools(all); const dups = all.filter(o => !d.schools.includes(o) && o.x[20] !== '辞退'); d.dupRows = dups.map(o => o.row); d.dupX = Object.fromEntries(dups.map(o => [o.row, o.x]));
   d.profile = Object.fromEntries(v(1).filter(x => x[0]).map(x => [x[0], x[1] ?? '']));
   d.sheetStudy = v(2).map(x => ({ id: x[0], date: x[1], start: x[2], min: +x[3] || 0, subj: x[4], kind: x[5], memo: x[6] })).filter(x => x.id);
   d.study = [];
@@ -189,6 +190,14 @@ async function readAll() {
   d.shared = v(9).filter(x => x[1]).map(x => ({ kind: x[0], date: typeof x[1] === 'number' ? ymd(serialToDate(x[1])) : String(x[1]).slice(0, 10), min: +x[2] || 0 }));
   save(LS.cache, d);
   st.meta.lastRead = nowStr(); save(LS.meta, st.meta);
+  autoDedupe();
+}
+function autoDedupe() { // 重複行（同じ大学｜学部｜学科｜方式で、残す行以外）は自動で「辞退」にする（カレンダーの重複予定もシート側で消える）
+  if (st.demo) return;
+  const ops = (st.data.dupRows || []).filter(row => !st.queue.some(q => q.type === 'dedupe' && q.row === row) && !(st.dedupeTried ||= new Set()).has(row + skey(st.data.dupX[row])));
+  ops.forEach(row => st.dedupeTried.add(row + skey(st.data.dupX[row]))); // 同じ行は1回の起動につき1回だけ試す（行がずれていた場合の繰り返し防止）
+  ops.forEach(row => { const x = (st.data.dupX || {})[row] || []; enqueue({ type: 'dedupe', row, key: skey(x), target: '受験校リスト', summary: `${row}行目 ${schoolName(x)} は重複のため辞退に（自動）` }, true); });
+  if (ops.length) setTimeout(flush, 0);
 }
 
 /* ---------- 本人だけの記録：本人のGoogleドライブ「アプリ専用の保存領域」（家族のアカウントからは見えない） ---------- */
@@ -287,7 +296,7 @@ async function flush() {
     let reread = false;
     while (st.queue.length) {
       const op = st.queue[0];
-      await send(op); if (op.type === 'addSchool') reread = true;
+      await send(op); if (op.type === 'addSchool' || op.type === 'dedupe') reread = true;
       await api('/values/' + encodeURIComponent('変更履歴!A1') + ':append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS', { method: 'POST', body: JSON.stringify({ values: [[op.at, op.type, op.target || '', op.summary || '', op.dev]] }) });
       st.queue.shift(); save(LS.queue, st.queue);
       st.meta.lastWrite = nowStr(); st.meta.lastError = null; save(LS.meta, st.meta);
@@ -307,6 +316,11 @@ async function send(op) {
     return put('プロフィール!A2:C50', rows);
   }
   if (op.type === 'status') return put(`受験校リスト!U${op.row}`, [[op.state]]);
+  if (op.type === 'dedupe') { // 送信直前にその行がまだ同じ方式か確かめてから辞退にする（行がずれていたら何もしない）
+    const r = await api('/values/' + encodeURIComponent(`受験校リスト!D${op.row}:U${op.row}`)), x = (r.values || [])[0] || [];
+    if ([x[0], x[1], x[2], x[3]].map(v => v || '').join('｜') !== op.key || x[17] === '辞退') return null;
+    return put(`受験校リスト!U${op.row}`, [['辞退']]);
+  }
   if (op.type === 'advice') return put(`アドバイス!B${op.row}`, [[op.show]]);
   if (op.type === 'suggest') { const p = op.p; return app('Claude提案!A1', [[op.at.slice(0, 10), p.univ, p.fac, p.dep, p.way, p.why, '', '未確認', '']]); }
   if (op.type === 'share') {
