@@ -395,4 +395,6 @@ svg.mi{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;str
 .sdform input{padding:8px 10px;font-size:14px}.sdform div{grid-column:1/-1;display:flex;gap:8px}.sdform button{padding:7px 14px}.sdform .del{color:var(--bad)}
 .sdadd{width:100%;margin:8px 0 4px;padding:9px}
 .sched .clip{margin-top:6px}
+.csearch{margin:0 0 8px}.csearch input{padding:9px 12px;font-size:15px;border-radius:99px;background:#F4F5F7;border-color:transparent}
+.cfind{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px}.cfind button{flex:1 1 auto;padding:8px 12px;font-size:13px}
 :root{--css-ok:1}
