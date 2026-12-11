@@ -317,3 +317,5 @@ a.btn{display:inline-block;text-decoration:none;margin:0 8px 8px 0}
 .ap-t{border-collapse:separate;border-spacing:0}
 .ap-t th,.ap-t td{border-width:0 1px 1px 0}
 .ap-t th.rl,.ap-t th.rn,.ap-t th.sjn{border-right:2px solid var(--ink);box-shadow:none}
+/* 読み込み確認用（必ずファイルの最後に置く。app.js がこれを見てデザインの読み込み失敗を検知する） */
+:root{--css-ok:1}
