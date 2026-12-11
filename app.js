@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.20', APP_RELEASED = '2026-12-11';
+const APP_VERSION = '1.0.21', APP_RELEASED = '2026-12-11';
 const CHANGELOG = [
+  ['1.0.21', '2026-12-11', '要項比較：候補から外した学部・方式が「比べる学部・方式を選ぶ」から見えなくなる不具合を修正（一度でも受験校リストに入れたもの・選んだものは絞り込みに関係なく常に表示、外したものは「外した」の印）。大学・学部・学科・方式の検索欄を追加。見つからないときは「Claudeに要項を調べてもらう」か「手入力で候補に追加」'],
   ['1.0.20', '2026-12-11', '起動時や画面の表示中に問題が起きても真っ白にならないよう、原因の表示と「開き直す」「キャッシュを消して開き直す」ボタンを出すように（記録は消えません）'],
   ['1.0.19', '2026-12-11', '受験校の詳細：要項欄に「公式ページ」（大学の公式サイト）と「Kei-Net」を別々のボタンで表示（公式ページのリンク先は鉛筆ボタンで変更可）／年度表示の誤判定を修正／右列の一番上に「当日のスケジュール」（時刻と項目を自由に追加、試験時間・乗換案内の資料も同じ欄に）／上部の校名・試験日の欄を2行に圧縮／Gmailを開くボタンと、手続きごとに関連メールのリンク（複数）を保存'],
   ['1.0.18', '2026-12-11', 'Plan：要項比較の並び替え（手動＝列見出しを長押しして左右へ移動／試験日順／大学ごと／学部系統ごと）。受験校の詳細に、手続きごとのメモ、試験会場・試験時間・手続きの資料（スクショや文字を貼り付けて保存）、要項の情報（科目・配点・要項PDF・公式ページ）を追加。iPad横画面は「要項｜手続き｜会場・時間」の3列'],
@@ -1211,9 +1212,14 @@ function renderPlan() {
     c.subj = j ? String(j.val).split('、').every(g => g.split('｜').some(a => a.split('＋').every(t => mySubj.has(t.trim())))) : null;
   });
   const flt = localStorage.getItem('jn_cflt') || 'field';
-  const shown = cols.filter(c => regK.includes(c.k) || flt === 'all' || (flt === 'field' ? c.field : c.subj));
+  /* 一度でも受験校リストに入れた学部・方式（外したものも含む）と、この端末で一度でも選んだものは、絞り込みに関係なく必ず表示（消えない） */
+  const everK = new Set(st.data.schools.map(o => skey(o.x)).concat(load('jn_cmp_ever', [])).concat(sel));
+  save('jn_cmp_ever', [...new Set(load('jn_cmp_ever', []).concat(sel))]);
+  const cq = String(st.cq || '').trim(), cqs = cq.split(/[\s　]+/).filter(Boolean);
+  const hit = c => cqs.every(w => (c.univ + c.fac + (c.dep || '') + (c.way || '')).includes(w));
+  const shown = cq ? cols.filter(hit) : cols.filter(c => everK.has(c.k) || flt === 'all' || (flt === 'field' ? c.field : c.subj));
   const univs = [...new Set(shown.map(c => c.univ))];
-  const picker = `<section class="card"><h2>比べる学部・方式を選ぶ <small>${sel.length}件選択中</small></h2><div class="seg">${[['field', '志望系統'], ['subj', '科目で受験可'], ['all', 'すべて']].map(([k, l]) => `<button class="${flt === k ? 'on' : ''}" onclick="localStorage.setItem('jn_cflt','${k}');render()">${l}</button>`).join('')}</div>${!univs.length ? `<p class="muted">${flt === 'subj' ? '科目の判定データがある学部・方式から探します。まだ判定データがありません。' : '該当する学部・方式がありません。'}</p>` : ''}${univs.map(u => `<p style="margin:10px 0 6px;font-weight:600">${esc(u)}</p><div class="chips">${shown.filter(c => c.univ === u).map(c => { const o = live.find(o => skey(o.x) === c.k), lab = o ? (realTent(o.x) ? '候補' : '決定') : sel.includes(c.k) ? '未追加' : ''; return `<button type="button" class="chip ${sel.includes(c.k) ? 'on' : ''} ${o ? 'reg' : ''}" data-ck="${esc(c.k)}">${esc(c.fac)}${c.way ? '・' + esc(c.way) : ''}${lab ? ` <span class="cst">${lab}</span>` : ''}${c.subj && !c.field ? ' <span class="badge find">科目で受験可</span>' : ''}</button>`; }).join('')}</div>`).join('')}${sel.length ? `${bulkN(sel) ? `<button type="button" class="ghost" style="margin-top:10px" onclick="bulkAdd()">選んだ${bulkN(sel)}件を候補に追加</button> ` : ''}${sel.length > regK.length ? '<button type="button" class="plain" id="cmpClear">未追加の選択を外す</button>' : ''}` : ''}</section>`;
+  const picker = `<section class="card"><h2>比べる学部・方式を選ぶ <small>${sel.length}件選択中</small></h2><div class="csearch"><input id="cq" type="search" placeholder="大学・学部・学科・方式で検索（例：明治 商）" value="${esc(cq)}"></div>${cq ? `<p class="muted" style="margin:6px 2px">${shown.length}件</p>` : ''}<div class="seg" ${cq ? 'style="display:none"' : ''}>${[['field', '志望系統'], ['subj', '科目で受験可'], ['all', 'すべて']].map(([k, l]) => `<button class="${flt === k ? 'on' : ''}" onclick="localStorage.setItem('jn_cflt','${k}');render()">${l}</button>`).join('')}</div>${cq && !univs.length ? `<p class="muted">要項データに「${esc(cq)}」は見つかりません。</p>` : ''}${cq ? `<div class="cfind"><button type="button" class="ghost" onclick="reqFromSearch()">Claudeに要項を調べてもらう</button><button type="button" class="ghost" onclick="st.manual={univ:'',fac:'',dep:'',way:''};render()">手入力で候補に追加</button></div>` : ''}${!cq && !univs.length ? `<p class="muted">${flt === 'subj' ? '科目の判定データがある学部・方式から探します。まだ判定データがありません。' : '該当する学部・方式がありません。'}</p>` : ''}${univs.map(u => `<p style="margin:10px 0 6px;font-weight:600">${esc(u)}</p><div class="chips">${shown.filter(c => c.univ === u).map(c => { const o = live.find(o => skey(o.x) === c.k), out = !o && st.data.schools.some(o => skey(o.x) === c.k), lab = o ? (realTent(o.x) ? '候補' : '決定') : sel.includes(c.k) ? '未追加' : out ? '外した' : ''; return `<button type="button" class="chip ${sel.includes(c.k) ? 'on' : ''} ${o ? 'reg' : ''}" data-ck="${esc(c.k)}">${esc(c.fac)}${c.way ? '・' + esc(c.way) : ''}${lab ? ` <span class="cst">${lab}</span>` : ''}${c.subj && !c.field ? ' <span class="badge find">科目で受験可</span>' : ''}</button>`; }).join('')}</div>`).join('')}${sel.length ? `${bulkN(sel) ? `<button type="button" class="ghost" style="margin-top:10px" onclick="bulkAdd()">選んだ${bulkN(sel)}件を候補に追加</button> ` : ''}${sel.length > regK.length ? '<button type="button" class="plain" id="cmpClear">未追加の選択を外す</button>' : ''}` : ''}</section>`;
   const cell = (c, it) => yCell(y.filter(r => kOf(r) === c.k && r.item === it));
   cols.forEach(c => { c.date = yDate((y.find(r => kOf(r) === c.k && r.item === '試験日') || {}).val) || '9999'; });
   const srt = sortCols(sel.map(k => seen.get(k)), sel), chosen = srt.cols;
@@ -1238,7 +1244,14 @@ function renderPlan() {
   const rmSheet = rm ? `<div class="sheet-bg" onclick="if(event.target===this){st.rmKey=null;render()}"><section class="card sheet"><h2>${esc(rm.univ)} ${esc(rm.fac)} ${esc(rm.dep || '')} ${esc(rm.way || '')}<small>候補から外す</small></h2>
     <p class="muted">受験校リストの状態を「辞退」にして、カレンダーとA票から外します。もう一度選べば候補に戻ります。</p>
     <button style="width:100%;margin-top:4px" onclick="rmCandidate()">候補から外す</button><button class="plain" style="width:100%" onclick="st.rmKey=null;render()">やめる</button></section></div>` : '';
-  $('#view').innerHTML = tabs + table + picker + regSheet + sugSheet + rmSheet;
+  const mn = st.manual;
+  const manSheet = mn ? `<div class="sheet-bg" onclick="if(event.target===this){st.manual=null;render()}"><section class="card sheet"><h2>手入力で候補に追加<small>要項データなし</small></h2>
+    ${[['univ', '大学名', '例）○○大学'], ['fac', '学部', '例）商学部'], ['dep', '学科（任意）', '例）商学科'], ['way', '方式', '例）一般選抜 個別日程']].map(([k, l, ph]) => `<label>${l}</label><input id="mn_${k}" placeholder="${ph}" value="${esc(mn[k] || '')}">`).join('')}
+    <p class="muted">受験校リストに「候補」で登録します。日程は受験校の詳細やシートで入力でき、要項はClaudeに調べてもらうと比較表に並びます。</p>
+    <button style="width:100%;margin-top:4px" onclick="manualAdd()">候補に追加する</button><button class="plain" style="width:100%" onclick="st.manual=null;render()">やめる</button></section></div>` : '';
+  $('#view').innerHTML = tabs + table + picker + regSheet + sugSheet + rmSheet + manSheet;
+  const qi = $('#cq'); if (qi) { qi.oninput = () => { st.cq = qi.value; const pos = qi.selectionStart; render(); const n = $('#cq'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch { } } }; if (st.cqFocus) qi.focus(); }
+  if (mn && !mn.univ) { const f = $('#mn_univ'); if (f && cq) f.value = cq.split(/[\s　]+/)[0] || ''; }
   $('#view').querySelectorAll('[data-sug]').forEach(b => b.onclick = () => { st.sugKey = b.dataset.sug; render(); });
   $('#view').querySelectorAll('[data-reg]').forEach(b => b.onclick = () => { st.regKey = b.dataset.reg; st.regDraft = { state: '検討中', pos: '' }; render(); });
   $('#view').querySelectorAll('.chip[data-ck]').forEach(b => b.onclick = () => {
@@ -1248,6 +1261,17 @@ function renderPlan() {
   const cl = $('#cmpClear'); if (cl) cl.onclick = () => { save('jn_cmp', load('jn_cmp', []).filter(k => regK.includes(k))); render(); };
   bindColDrag($('#view .cmpcard .tbl'));
 }
+function manualAdd() {
+  const g = k => ($('#mn_' + k).value || '').trim(), m = { univ: g('univ'), fac: g('fac'), dep: g('dep'), way: g('way') };
+  if (!m.univ || !m.fac) { toast('大学名と学部を入れてください'); return; }
+  const k = [m.univ, m.fac, m.dep, m.way].join('｜');
+  if (st.data.schools.some(o => skey(o.x) === k && o.x[20] !== '辞退')) { toast('すでに受験校リストにあります'); return; }
+  const old = st.data.schools.find(o => skey(o.x) === k && o.x[20] === '辞退');
+  st.manual = null;
+  if (old) { enqueue({ type: 'status', row: old.row, state: '検討中', target: '受験校リスト', summary: `${schoolName(old.x)} を候補に戻す` }); toast('候補に戻しました'); return; }
+  st.regKey = k; st.regDraft = { state: '検討中', pos: '' }; addSchool();
+}
+function reqFromSearch() { const q = String(st.cq || '').trim().split(/[\s　]+/); go('find'); setTimeout(() => { const u = $('#rqU'), f = $('#rqF'); if (u) u.value = q[0] || ''; if (f) f.value = q.slice(1).join(' '); }, 50); }
 function yDate(v, last) { // 要項の日付表記（2027-02-14／2/14／2月14日 など）→ 'YYYY-MM-DD'。期間は最後の日
   const t = String(v || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248)).replace(/(\d)\s+(?=[年月日\/])|([年月\/])\s+(?=\d)/g, '$1$2'), all = [];
   t.replace(/(?:(\d{4})[\/\-.年])?(\d{1,2})[\/月](\d{1,2})日?/g, (m, y, mo, d) => { all.push([y, +mo, +d]); return m; });
