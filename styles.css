@@ -397,4 +397,5 @@ svg.mi{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;str
 .sched .clip{margin-top:6px}
 .csearch{margin:0 0 8px}.csearch input{padding:9px 12px;font-size:15px;border-radius:99px;background:#F4F5F7;border-color:transparent}
 .cfind{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px}.cfind button{flex:1 1 auto;padding:8px 12px;font-size:13px}
+#view>.sheet-bg,#view.v-plan>.sheet-bg{display:flex!important;position:fixed;inset:0;width:auto!important;margin:0!important;break-inside:auto}
 :root{--css-ok:1}

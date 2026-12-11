@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.21', APP_RELEASED = '2026-12-11';
+const APP_VERSION = '1.0.22', APP_RELEASED = '2026-12-11';
 const CHANGELOG = [
+  ['1.0.22', '2026-12-11', '「決定」にした大学も外せるように（要項比較の一覧で押す、または受験校の詳細の「外す」）。決定は「候補に戻す」も選べる。外したものは要項比較の一覧に「外した」で残り、選べば候補に戻る'],
   ['1.0.21', '2026-12-11', '要項比較：候補から外した学部・方式が「比べる学部・方式を選ぶ」から見えなくなる不具合を修正（一度でも受験校リストに入れたもの・選んだものは絞り込みに関係なく常に表示、外したものは「外した」の印）。大学・学部・学科・方式の検索欄を追加。見つからないときは「Claudeに要項を調べてもらう」か「手入力で候補に追加」'],
   ['1.0.20', '2026-12-11', '起動時や画面の表示中に問題が起きても真っ白にならないよう、原因の表示と「開き直す」「キャッシュを消して開き直す」ボタンを出すように（記録は消えません）'],
   ['1.0.19', '2026-12-11', '受験校の詳細：要項欄に「公式ページ」（大学の公式サイト）と「Kei-Net」を別々のボタンで表示（公式ページのリンク先は鉛筆ボタンで変更可）／年度表示の誤判定を修正／右列の一番上に「当日のスケジュール」（時刻と項目を自由に追加、試験時間・乗換案内の資料も同じ欄に）／上部の校名・試験日の欄を2行に圧縮／Gmailを開くボタンと、手続きごとに関連メールのリンク（複数）を保存'],
@@ -1109,8 +1110,8 @@ function renderPlanDetail(o) {
     ${trial ? '' : clipSec(k, '手続き')}</section>`;
   const sub = [x[1], x[6], x[16]].filter(Boolean).map(esc).join('・');
   $('#view').innerHTML = `<section class="card dhead"><div class="dh1"><button class="back" onclick="st.procOf=null;st.memoI=null;st.sdEdit=null;render()" aria-label="受験校の一覧へ">‹</button><h2>${esc(schoolName(x))}</h2>${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}<span class="dex">試験 <b>${ex ? md(ex) : '未定'}</b> ${ex ? limTag(ex) : ''}</span></div>
-    <div class="dh2"><span class="muted">${sub}</span><span class="dhb">${trial ? '' : `<a class="btn ghost" href="${esc(gmailSearch(x[3] || ''))}" target="_blank" rel="noopener">${MAIL_IC}Gmail</a>`}${tent && !viewer() && !trial ? `<button onclick="setDecided(${o.row})">決定にする</button>` : ''}</span></div>${trialBtns(x)}</section>
-    <div class="dgrid"><div class="dy">${yokoCard(trial ? k.replace(/^（試）/, '') : k)}</div><div class="dp">${procCard}</div><div class="dv">${trial ? '' : schedCard(k, ex) + `<section class="card">${clipSec(k, '会場')}</section>`}</div></div>${delClipSheet()}`;
+    <div class="dh2"><span class="muted">${sub}</span><span class="dhb">${trial ? '' : `<a class="btn ghost" href="${esc(gmailSearch(x[3] || ''))}" target="_blank" rel="noopener">${MAIL_IC}Gmail</a>`}${tent && !viewer() && !trial ? `<button onclick="setDecided(${o.row})">決定にする</button>` : ''}${!trial && o.row ? `<button class="ghost" onclick="st.rmKey='${esc(k)}';render()">外す</button>` : ''}</span></div>${trialBtns(x)}</section>
+    <div class="dgrid"><div class="dy">${yokoCard(trial ? k.replace(/^（試）/, '') : k)}</div><div class="dp">${procCard}</div><div class="dv">${trial ? '' : schedCard(k, ex) + `<section class="card">${clipSec(k, '会場')}</section>`}</div></div>${delClipSheet()}${rmSheetHTML()}`;
   bindClips($('#view'));
   const ta = $('#pmText'); if (ta && !st.memoNoFocus) ta.focus(); st.memoNoFocus = false;
   const sd = $('#sdL'); if (sd && !sd.value) sd.focus();
@@ -1241,9 +1242,7 @@ function renderPlan() {
     <p class="muted">本人の「Explore」に「保護者から」として届きます。追加するかどうかは本人が決めます。</p>
     <button style="width:100%;margin-top:4px" onclick="sendSuggest()">本人に提案する</button><button class="plain" style="width:100%" onclick="st.sugKey=null;render()">やめる</button></section></div>` : '';
   const rm = st.rmKey && seen.get(st.rmKey);
-  const rmSheet = rm ? `<div class="sheet-bg" onclick="if(event.target===this){st.rmKey=null;render()}"><section class="card sheet"><h2>${esc(rm.univ)} ${esc(rm.fac)} ${esc(rm.dep || '')} ${esc(rm.way || '')}<small>候補から外す</small></h2>
-    <p class="muted">受験校リストの状態を「辞退」にして、カレンダーとA票から外します。もう一度選べば候補に戻ります。</p>
-    <button style="width:100%;margin-top:4px" onclick="rmCandidate()">候補から外す</button><button class="plain" style="width:100%" onclick="st.rmKey=null;render()">やめる</button></section></div>` : '';
+  const rmSheet = rmSheetHTML();
   const mn = st.manual;
   const manSheet = mn ? `<div class="sheet-bg" onclick="if(event.target===this){st.manual=null;render()}"><section class="card sheet"><h2>手入力で候補に追加<small>要項データなし</small></h2>
     ${[['univ', '大学名', '例）○○大学'], ['fac', '学部', '例）商学部'], ['dep', '学科（任意）', '例）商学科'], ['way', '方式', '例）一般選抜 個別日程']].map(([k, l, ph]) => `<label>${l}</label><input id="mn_${k}" placeholder="${ph}" value="${esc(mn[k] || '')}">`).join('')}
@@ -1256,7 +1255,7 @@ function renderPlan() {
   $('#view').querySelectorAll('[data-reg]').forEach(b => b.onclick = () => { st.regKey = b.dataset.reg; st.regDraft = { state: '検討中', pos: '' }; render(); });
   $('#view').querySelectorAll('.chip[data-ck]').forEach(b => b.onclick = () => {
     const k = b.dataset.ck, o = live.find(o => skey(o.x) === k);
-    if (o) { if (!realTent(o.x)) { toast('決定済みです。外すときは本人が受験校の画面から行います'); return; } st.rmKey = k; render(); return; }
+    if (o) { st.rmKey = k; render(); return; }
     const loc = load('jn_cmp', []), i = loc.indexOf(k); i < 0 ? loc.push(k) : loc.splice(i, 1); save('jn_cmp', loc); render(); });
   const cl = $('#cmpClear'); if (cl) cl.onclick = () => { save('jn_cmp', load('jn_cmp', []).filter(k => regK.includes(k))); render(); };
   bindColDrag($('#view .cmpcard .tbl'));
@@ -1287,7 +1286,23 @@ function sendSuggest() {
 }
 /* 要項比較で選んだ学部・方式を、まとめて「候補（検討中）」で受験校リストへ（保護者モードは端末内の試し置き） */
 function bulkTargets(sel) { return sel.filter(k => !st.data.schools.some(o => skey(o.x) === k && o.x[20] !== '辞退')); }
-function rmCandidate() { const o = st.data.schools.find(o => skey(o.x) === st.rmKey && o.x[20] !== '辞退'); st.rmKey = null; if (o && realTent(o.x)) { enqueue({ type: 'status', row: o.row, state: '辞退', target: '受験校リスト', summary: `${schoolName(o.x)} を候補から外す${viewer() ? '（保護者）' : ''}` }); save('jn_cmp', load('jn_cmp', []).filter(k => k !== skey(o.x))); toast('候補から外しました'); } render(); }
+/* 受験校から外す：決定・候補のどちらも外せる（状態=辞退。一覧には「外した」で残り、選べば候補に戻る）。決定は「候補に戻す」も選べる */
+function rmSheetHTML() {
+  const o = st.rmKey && st.data.schools.find(o => skey(o.x) === st.rmKey && o.x[20] !== '辞退'); if (!o) return '';
+  const dec = !realTent(o.x);
+  return `<div class="sheet-bg" onclick="if(event.target===this){st.rmKey=null;render()}"><section class="card sheet"><h2>${esc(schoolName(o.x))} ${esc(o.x[6] || '')}<small>${dec ? '決定' : '候補'}</small></h2>
+    ${dec ? `<button class="opt" onclick="rmApply('検討中')"><i></i><span><b>候補に戻す</b><br><span class="muted">決定を取り消し、カレンダーとA票には点線の候補で残します</span></span></button>` : ''}
+    <button class="opt" onclick="rmApply('辞退')"><i></i><span><b>${dec ? '受験校から外す' : '候補から外す'}</b><br><span class="muted">カレンダーとA票から外します。要項比較の一覧には「外した」で残り、選べば候補に戻ります</span></span></button>
+    <button class="plain" style="width:100%;margin-top:6px" onclick="st.rmKey=null;render()">やめる</button></section></div>`;
+}
+function rmApply(state) {
+  const o = st.data.schools.find(o => skey(o.x) === st.rmKey && o.x[20] !== '辞退'); st.rmKey = null; if (!o) { render(); return; }
+  const was = realTent(o.x) ? '候補' : '決定';
+  enqueue({ type: 'status', row: o.row, state, target: '受験校リスト', summary: `${schoolName(o.x)}（${was}）を${state === '辞退' ? '外す' : '候補に戻す'}${viewer() ? '（保護者）' : ''}` }, true);
+  if (state === '辞退') { save('jn_cmp', load('jn_cmp', []).filter(k => k !== skey(o.x))); if (st.procOf === skey(o.x)) st.procOf = null; }
+  delete SIM[aKey(o.x)]; save('jn_sim', SIM);
+  render(); toast(state === '辞退' ? `${was}から外しました（要項比較の一覧には残ります）` : '候補に戻しました');
+}
 function bulkN(sel) { return bulkTargets(sel).length; }
 function bulkAdd() {
   const ks = bulkTargets(load('jn_cmp', [])); if (!ks.length) return;
