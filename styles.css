@@ -318,4 +318,51 @@ a.btn{display:inline-block;text-decoration:none;margin:0 8px 8px 0}
 .ap-t th,.ap-t td{border-width:0 1px 1px 0}
 .ap-t th.rl,.ap-t th.rn,.ap-t th.sjn{border-right:2px solid var(--ink);box-shadow:none}
 /* 読み込み確認用（必ずファイルの最後に置く。app.js がこれを見てデザインの読み込み失敗を検知する） */
+/* v1.0.18 要項比較の並び替え */
+.cmpcard h2 .srt{display:flex;align-items:center;gap:8px;min-width:0}
+select.mini{width:auto;padding:4px 26px 4px 10px;font-size:12px;border-radius:99px;background:#F4F5F7 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235B6170' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 8px center/10px;-webkit-appearance:none;appearance:none;color:var(--ink);font-weight:500}
+.tbl tr.hd>th[data-col]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:grab}
+.tbl tr.hd>th[data-col] a{-webkit-touch-callout:none}
+.tbl tr.grp>th{background:var(--pri-bg);color:var(--pri2);font-size:11px;font-weight:700;padding:3px 8px;min-width:0}
+.tbl tr.grp>th:first-child{background:#F8F9FB}
+.tbl.dragging{cursor:grabbing}.tbl.dragging *{cursor:grabbing}
+.tbl .dcol{background:#EEF0FF!important;box-shadow:inset 2px 0 0 var(--pri),inset -2px 0 0 var(--pri)}
+.tbl tr.hd>th.dcol{box-shadow:inset 2px 0 0 var(--pri),inset -2px 0 0 var(--pri),inset 0 2px 0 var(--pri)}
+/* v1.0.18 受験校の詳細：手続きメモ・資料・要項（iPad横は3列） */
+#view.plan-det{display:flex;flex-direction:column;gap:12px;column-count:auto!important}
+#view.plan-det>*{margin:0!important}#view.plan-det>.dgrid{display:grid}
+.dgrid{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:'p' 'v' 'y';gap:12px;align-items:start}
+.dgrid>div{display:flex;flex-direction:column;gap:12px;min-width:0}.dgrid>div:empty{display:none}
+.dy{grid-area:y}.dp{grid-area:p}.dv{grid-area:v}
+@media (min-width:768px){.dgrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'p v' 'y v';gap:16px}}
+@media (min-width:1000px) and (orientation:landscape){.dgrid{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr);grid-template-areas:'y p v'}}
+.pw{border-top:1px solid var(--line)}.pw .chk{border-top:0}
+.prow{display:flex;align-items:center;gap:4px}.prow .chk{flex:1;min-width:0}
+.pmb{flex:none;width:34px;height:34px;padding:0;display:grid;place-items:center;background:transparent;color:#B3B8C4;border-radius:10px}
+.pmb svg,.cliph svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pmb.has{color:var(--pri)}
+.pmemo{margin:-4px 0 10px 32px;padding:8px 10px;background:#FFF8E6;border-radius:10px;font-size:13px;white-space:pre-wrap;line-height:1.5;cursor:pointer;word-break:break-word}
+.pmedit{margin:0 0 10px 32px}.pmedit textarea{font-size:14px}.pmedit div{display:flex;gap:8px;margin-top:6px}.pmedit button{padding:7px 14px}
+.clip{border-top:1px solid var(--line)}.card>.clip:first-child{border-top:0}
+.cliph{display:flex;align-items:center;gap:8px;width:100%;background:transparent;color:var(--ink);padding:12px 0;border-radius:0;text-align:left;font-weight:400}
+.cliph b{font-size:15px}.cliph .cn{margin-left:auto;font-size:12px;color:var(--sub)}
+.cliph svg{color:var(--sub);transition:transform .15s}.clip.open .cliph svg{transform:rotate(90deg)}
+.clipb{display:flex;flex-direction:column;gap:10px;padding-bottom:14px}
+.cimg{margin:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#F8F9FB}
+.cimg img{display:block;width:100%;height:auto;min-height:60px;cursor:zoom-in}
+.cimg.ng img{min-height:0;display:none}.cimg.ng::before{content:'画像を読み込めませんでした';display:block;padding:14px;font-size:12px;color:var(--sub)}
+.cimg figcaption,.ctext .cm{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 2px 10px;font-size:12px}
+.cimg figcaption .plain,.ctext .cm .plain{font-size:12px;color:var(--bad)}
+.ctext{border:1px solid var(--line);border-radius:12px;background:#FBFBFD}.ctext .ct{padding:10px 12px 4px;font-size:13px;white-space:pre-wrap;line-height:1.55;word-break:break-word}
+.paste{min-height:64px;border:1.5px dashed #B9C0D8;border-radius:12px;padding:10px 12px;font-size:14px;background:#fff;white-space:pre-wrap;word-break:break-word;outline:none;-webkit-user-select:text;user-select:text}
+.paste:focus{border-color:var(--pri);border-style:solid}
+.paste:empty::before{content:attr(data-ph);color:#9AA0AC;pointer-events:none}
+.paste img{max-width:100%}
+.clipbtns{display:flex;flex-wrap:wrap;gap:8px}.clipbtns>*{flex:1 1 auto;margin:0;padding:9px 10px;font-size:13px;line-height:1.3;display:flex;align-items:center;justify-content:center;white-space:nowrap;font-weight:600}
+.ycard .ybtns{display:flex;gap:8px;margin-bottom:6px}.ycard .ybtns .btn{flex:1;text-align:center;text-decoration:none;padding:8px 10px;font-size:13px}
+.yi{display:grid;grid-template-columns:7.4em minmax(0,1fr);gap:8px;padding:9px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.5}
+.yi:first-of-type{border-top:0}.yi .yl{color:var(--sub);font-size:12px}.yi hr{border:0;border-top:1px dashed var(--line);margin:6px 0}
+.lb{position:fixed;inset:0;z-index:80;background:rgba(10,12,18,.92);overflow:auto;-webkit-overflow-scrolling:touch;padding:calc(48px + env(safe-area-inset-top)) 8px calc(16px + env(safe-area-inset-bottom))}
+.lb img{display:block;width:100%;max-width:1400px;margin:0 auto;height:auto;background:#fff}
+.lbx{position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;width:40px;height:40px;padding:0;border-radius:50%;background:rgba(255,255,255,.16);font-size:24px;line-height:40px}
 :root{--css-ok:1}
