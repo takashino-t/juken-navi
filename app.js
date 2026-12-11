@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.18', APP_RELEASED = '2026-12-11';
+const APP_VERSION = '1.0.19', APP_RELEASED = '2026-12-11';
 const CHANGELOG = [
+  ['1.0.19', '2026-12-11', '受験校の詳細：要項欄に「公式ページ」（大学の公式サイト）と「Kei-Net」を別々のボタンで表示（公式ページのリンク先は鉛筆ボタンで変更可）／年度表示の誤判定を修正／右列の一番上に「当日のスケジュール」（時刻と項目を自由に追加、試験時間・乗換案内の資料も同じ欄に）／上部の校名・試験日の欄を2行に圧縮／Gmailを開くボタンと、手続きごとに関連メールのリンク（複数）を保存'],
   ['1.0.18', '2026-12-11', 'Plan：要項比較の並び替え（手動＝列見出しを長押しして左右へ移動／試験日順／大学ごと／学部系統ごと）。受験校の詳細に、手続きごとのメモ、試験会場・試験時間・手続きの資料（スクショや文字を貼り付けて保存）、要項の情報（科目・配点・要項PDF・公式ページ）を追加。iPad横画面は「要項｜手続き｜会場・時間」の3列'],
   ['1.0.17', '2026-12-11', '更新直後に画面のデザインが読み込めず文字だけの表示になることがある不具合を修正（読み込めていなければ自動で取り直し、直らなければ古いキャッシュを消して開き直す）'],
   ['1.0.16', '2026-12-11', '塾提出A票：受験校が増えても画面幅に縮めず、各列に読める幅を確保（大学名・学部・方式・日付を省略しない）。はみ出す分は記載欄だけ横スクロールし、左の項目列は固定'],
@@ -902,7 +903,7 @@ addEventListener('resize', () => { if (st.tab === 'cal' && calView === 'ahyo') f
 /* ---------- 要項資料（会場・時間・手続きの貼り付け保存） ----------
  * 文字と画像はシート「要項資料」に保存（家族3人が同じ内容を見る・毎日の自動バックアップにも入る）。
  * 画像は送信前に端末のIndexedDBへ控えを置き、送信に成功するまで消さない。削除は「削除」の印だけ（行は残す）。 */
-const CLIP_SECS = { 会場: '試験会場', 時間: '試験時間', 手続き: '手続きの資料' };
+const CLIP_SECS = { 会場: '試験会場', 時間: '試験時間・乗換案内の資料', 手続き: '手続きの資料' };
 const IMG = new Map();
 let idbP = null;
 function idb() { return idbP ||= new Promise((ok, ng) => { const r = indexedDB.open('juken-navi', 1); r.onupgradeneeded = () => r.result.createObjectStore('img'); r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error); }); }
@@ -1015,29 +1016,92 @@ const PENCIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 
 const YORDER = ['出願期間', '試験日', '合格発表日', '入学手続締切日', '入学検定料', '試験科目・配点', '第1段階選抜'];
 const yItems = rows => [...new Set(rows.map(r => r.item))].filter(it => it !== '必要科目（判定用）').sort((a, b) => ((YORDER.indexOf(a) + 1) || 99) - ((YORDER.indexOf(b) + 1) || 99));
 const yPage = r => { const n = String(r.page || '').match(/\d+/); const base = r.pdf || r.url; return r.page ? `<a href="${esc(base)}${r.pdf && n ? '#page=' + n[0] : ''}" target="_blank" rel="noopener">p.${esc(r.page)}</a>` : ''; };
+/* 年度の判定：全角数字・「2027年度」などの書き方の違いを吸収し、4桁の年が対象年度より前のときだけ「前年度以前」と表示 */
+const TY = () => +CFG.TARGET_YEAR || 2027;
+const yearOf = v => { const m = String(v ?? '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248)).match(/20\d\d/g); return m ? Math.max(...m.map(Number)) : null; };
+const isOldYear = v => { const y = yearOf(v); return !!y && y < TY(); };
 const yCell = rs => rs.map(r => {
-  const old = r.year && !String(r.year).includes(CFG.TARGET_YEAR);
-  return `<div>${esc(r.val)}</div>${r.note ? `<div class="note">注：${esc(r.note)}</div>` : ''}<div class="src">${yPage(r)}${old ? ' <span class="badge bad">' + esc(r.year) + '（旧年度）</span>' : (r.state && r.state !== '照合済' && r.state !== '未照合') ? ' <span class="badge warn">' + esc(r.state) + '</span>' : ''}</div>`;
+  const old = isOldYear(r.year);
+  return `<div>${esc(r.val)}</div>${r.note ? `<div class="note">注：${esc(r.note)}</div>` : ''}<div class="src">${yPage(r)}${old ? ' <span class="badge bad">' + yearOf(r.year) + '年度の要項（' + TY() + '年度ではない）</span>' : (r.state && r.state !== '照合済' && r.state !== '未照合') ? ' <span class="badge warn">' + esc(r.state) + '</span>' : ''}</div>`;
 }).join('<hr>') || '<span class="muted">—</span>';
+/* 大学の公式サイト（入試情報）。アプリ内で「公式ページ」のリンク先を変更すると、そちらを優先（シート「要項資料」に保存） */
+const OFFICIAL = { '上智大学': 'https://adm.sophia.ac.jp/', '青山学院大学': 'https://www.aoyama.ac.jp/', '立教大学': 'https://www.rikkyo.ac.jp/admissions/', '中央大学': 'https://www.chuo-u.ac.jp/', '法政大学': 'https://nyushi.hosei.ac.jp/', '明治大学': 'https://www.meiji.ac.jp/exam/', '明治学院大学': 'https://www.meijigakuin.ac.jp/admission/', '学習院大学': 'https://www.univ.gakushuin.ac.jp/admissions/', '成蹊大学': 'https://www.seikei.ac.jp/', '成城大学': 'https://www.seijo.ac.jp/', '武蔵大学': 'https://www.musashi.ac.jp/', '東洋大学': 'https://www.toyo.ac.jp/nyushi/', '國學院大學': 'https://www.kokugakuin.ac.jp/', '獨協大学': 'https://www.dokkyo.ac.jp/', '日本大学': 'https://www.nihon-u.ac.jp/', '駒澤大学': 'https://www.komazawa-u.ac.jp/', '専修大学': 'https://www.senshu-u.ac.jp/', '早稲田大学': 'https://www.waseda.jp/inst/admission/', '慶應義塾大学': 'https://www.keio.ac.jp/ja/admissions/', '一橋大学': 'https://www.hit-u.ac.jp/', '神戸大学': 'https://www.kobe-u.ac.jp/', '横浜国立大学': 'https://www.ynu.ac.jp/', '千葉大学': 'https://www.chiba-u.ac.jp/', '東京都立大学': 'https://www.tmu.ac.jp/', '埼玉大学': 'https://www.saitama-u.ac.jp/', '横浜市立大学': 'https://www.yokohama-cu.ac.jp/' };
+const AGG = /keinet|benesse|obunsha|passnavi|toshin|yozemi|stepup/i;
+const latestClip = (key, sec) => (st.data.clips || []).filter(c => c.key === key && c.sec === sec).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+function univLinks(univ, rows) {
+  const pdf = (rows.find(r => r.pdf) || {}).pdf || '', kei = (rows.find(r => /keinet/i.test(r.url || '')) || {}).url || '';
+  const own = latestClip(univ, '公式URL'), src = (rows.find(r => r.url && r.url !== '#' && r.url !== pdf && !AGG.test(r.url)) || {}).url;
+  return { pdf, kei, off: (own && own.text) || src || OFFICIAL[univ] || '', ownClip: own };
+}
+const linkBtns = (L, cls = '') => `${L.pdf ? `<a class="btn ${cls}" href="${esc(L.pdf)}" target="_blank" rel="noopener">要項PDF</a>` : ''}${L.off ? `<a class="btn ghost ${cls}" href="${esc(L.off)}" target="_blank" rel="noopener">公式ページ</a>` : ''}${L.kei ? `<a class="btn ghost kei ${cls}" href="${esc(L.kei)}" target="_blank" rel="noopener">Kei-Net</a>` : ''}`;
+function saveOfficial(univ) {
+  const v = ($('#offUrl').value || '').trim(); st.offEdit = false;
+  if (v && !/^https?:\/\//.test(v)) { toast('https:// から始まるアドレスを貼り付けてください'); render(); return; }
+  const cur = latestClip(univ, '公式URL');
+  if (cur) enqueue({ type: 'clipDel', cid: cur.id, target: '要項資料', summary: `${univ} 公式ページのリンクを差し替え` }, true);
+  if (v) enqueue({ type: 'clip', c: { id: uid(), key: univ, sec: '公式URL', kind: 'リンク', text: v, size: '' }, target: '要項資料', summary: `${univ} 公式ページのリンクを登録` }, true);
+  render(); toast(v ? '公式ページのリンクを保存しました' : '公式ページのリンクを元に戻しました');
+}
 function yokoCard(key) {
-  const rows = (st.data.yoko || []).filter(r => [r.univ, r.fac, r.dep, r.way].join('｜') === key), f = rows.find(r => r.pdf) || {}, u = rows.find(r => r.url && r.url !== '#' && r.url !== f.pdf) || {};
-  const btns = `${f.pdf ? `<a class="btn" href="${esc(f.pdf)}" target="_blank" rel="noopener">要項PDF</a>` : ''}${u.url ? `<a class="btn ghost" href="${esc(u.url)}" target="_blank" rel="noopener">${f.pdf ? '公式ページ' : '出典ページ'}</a>` : ''}`;
-  return `<section class="card ycard"><h2>要項 <small>${rows[0] ? esc(rows[0].year || '') + '年度・' + esc([...new Set(rows.map(r => r.state || '未照合'))].join('/')) : ''}</small></h2>${btns ? `<div class="ybtns">${btns}</div>` : ''}
+  const rows = (st.data.yoko || []).filter(r => [r.univ, r.fac, r.dep, r.way].join('｜') === key), univ = key.split('｜')[0], L = univLinks(univ, rows), btns = linkBtns(L);
+  const edit = st.offEdit ? `<div class="offedit"><input id="offUrl" inputmode="url" placeholder="公式ページのアドレス（https://…）" value="${esc(L.ownClip ? L.ownClip.text : '')}"><div><button onclick="saveOfficial('${esc(univ)}')">保存</button><button class="plain" onclick="st.offEdit=false;render()">やめる</button></div></div>` : '';
+  const yrs = [...new Set(rows.map(r => yearOf(r.year)).filter(Boolean))].join('・');
+  return `<section class="card ycard"><h2>要項 <small>${rows[0] ? (yrs ? yrs + '年度・' : '') + esc([...new Set(rows.map(r => r.state || '未照合'))].join('/')) : ''}</small></h2><div class="ybtns">${btns}<button class="pmb" onclick="st.offEdit=!st.offEdit;render()" aria-label="公式ページのリンクを変更">${PENCIL}</button></div>${edit}
     ${rows.length ? yItems(rows).map(it => `<div class="yi"><span class="yl">${esc(it)}</span><div>${yCell(rows.filter(r => r.item === it))}</div></div>`).join('') : '<p class="muted" style="margin:0">要項データはまだありません。</p>'}</section>`;
 }
+/* ---------- Gmail：開くボタンと、手続きごとのメールのリンク（シート「要項資料」区分=メール） ---------- */
+const GMAIL = 'https://mail.google.com/mail/u/0/#inbox';
+const MAIL_IC = '<svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5l8.5 6.5 8.5-6.5"/></svg>';
+const gmailSearch = q => 'https://mail.google.com/mail/u/0/#search/' + encodeURIComponent(q);
+const parseJ = t => { try { return JSON.parse(t) || {}; } catch { return {}; } };
+const mailsOf = (key, item) => (st.data.clips || []).filter(c => c.key === key && c.sec === 'メール').map(c => ({ ...parseJ(c.text), id: c.id, row: c.row })).filter(m => m.url && (item == null || m.item === item));
+function addMail(i) {
+  const o = schoolsAll().find(o => skey(o.x) === st.procOf); if (!o) return;
+  const p = procState(o.x).list[i], v = ($('#mlUrl').value || '').trim(), name = ($('#mlName').value || '').trim();
+  if (!v) { toast('Gmailのリンクか、検索する言葉を入れてください'); return; }
+  const isUrl = /^https?:\/\//.test(v), url = isUrl ? v : gmailSearch(v), label = name || (isUrl ? 'メール' : '検索：' + v);
+  enqueue({ type: 'clip', c: { id: uid(), key: st.procOf, sec: 'メール', kind: 'リンク', text: JSON.stringify({ item: p.item, label, url }), size: '' }, target: '要項資料', summary: `${o.x[3]} ${p.item} にメールのリンクを追加` }, true);
+  st.memoNoFocus = true; render(); toast('メールのリンクを保存しました');
+}
+function delMail(id) { st.memoNoFocus = true; enqueue({ type: 'clipDel', cid: id, target: '要項資料', summary: 'メールのリンクを削除' }, true); render(); toast('リンクを外しました'); }
+const mailChips = (list, edit) => list.length ? `<div class="mails">${list.map(m => `<span class="mail"><a href="${esc(m.url)}" target="_blank" rel="noopener">${MAIL_IC}${esc(m.label || 'メール')}</a>${edit ? `<button class="plain" onclick="delMail('${esc(m.id)}')" aria-label="外す">×</button>` : ''}</span>`).join('')}</div>` : '';
+
+/* ---------- 当日のスケジュール（時刻＋項目。区分=当日） ---------- */
+const daySched = key => (st.data.clips || []).filter(c => c.key === key && c.sec === '当日').map(c => ({ ...parseJ(c.text), id: c.id, row: c.row })).filter(e => e.label || e.t).sort((a, b) => String(a.t || '99').localeCompare(String(b.t || '99')));
+function saveSched(oldId) {
+  const t = ($('#sdT').value || '').trim(), label = ($('#sdL').value || '').trim();
+  if (!label) { toast('項目を入れてください'); return; }
+  const key = st.procOf;
+  if (oldId) enqueue({ type: 'clipDel', cid: oldId, target: '要項資料', summary: '当日のスケジュールを修正（古い行）' }, true);
+  enqueue({ type: 'clip', c: { id: uid(), key, sec: '当日', kind: '予定', text: JSON.stringify({ t, label }), size: '' }, target: '要項資料', summary: `${key.split('｜')[0]} 当日 ${t} ${label}` }, true);
+  st.sdEdit = null; render(); toast('保存しました');
+}
+function delSched(id) { st.sdEdit = null; enqueue({ type: 'clipDel', cid: id, target: '要項資料', summary: '当日のスケジュールを削除' }, true); render(); }
+function schedCard(key, ex) {
+  const list = daySched(key), ed = st.sdEdit, cur = ed && ed !== 'new' ? list.find(e => e.id === ed) : null;
+  const form = e => `<div class="sdform"><input id="sdT" type="time" value="${esc(e ? e.t || '' : '')}"><input id="sdL" placeholder="例）○○駅発 ○○行き" value="${esc(e ? e.label || '' : '')}"><div><button onclick="saveSched(${e ? `'${esc(e.id)}'` : ''})">保存</button>${e ? `<button class="plain del" onclick="delSched('${esc(e.id)}')">削除</button>` : ''}<button class="plain" onclick="st.sdEdit=null;render()">やめる</button></div></div>`;
+  return `<section class="card sched"><h2>当日のスケジュール <small>${ex ? md(ex) : ''}</small></h2>
+    ${list.map(e => ed === e.id ? form(cur) : `<button class="sdrow" onclick="st.sdEdit='${esc(e.id)}';render()"><b>${esc(e.t || '—')}</b><span>${linkify(e.label || '')}</span>${e.row ? '' : '<span class="badge warn">送信待ち</span>'}</button>`).join('')}
+    ${ed === 'new' ? form(null) : `<button class="ghost sdadd" onclick="st.sdEdit='new';render()">＋ 時刻と項目を追加</button>`}
+    ${clipSec(key, '時間')}</section>`;
+}
+
 function renderPlanDetail(o) {
   const x = o.x, ps = procState(x), ex = serialToDate(x[2]), tent = realTent(x), k = skey(x), trial = !!x.trial;
   $('#view').classList.add('plan-det');
   const procCard = `<section class="card"><h2>手続き <small>${ps.n}／${ps.list.length} 完了</small></h2><div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div>
-    ${ps.list.map((p, i) => `<div class="pw"><div class="prow"><button class="chk ${p.done ? 'd' : ''}" onclick="toggleProc(${i})"><i>${p.done ? '✓' : ''}</i><span>${esc(p.item)}</span><span class="r">${p.done ? `<span class="muted">${esc(String(p.done).slice(5).replace('-', '/'))} 完了</span>` : p.due ? `${md(p.due)} ${limTag(p.due)}` : '<span class="muted">期限未入力</span>'}</span></button>${trial ? '' : `<button class="pmb ${p.memo ? 'has' : ''}" onclick="st.memoI=${st.memoI === i ? 'null' : i};render()" aria-label="メモ">${PENCIL}</button>`}</div>
-      ${st.memoI === i ? `<div class="pmedit"><textarea id="pmText" rows="3" placeholder="メモ">${esc(p.memo || '')}</textarea><div><button onclick="memoSave(${i})">保存</button><button class="plain" onclick="st.memoI=null;render()">やめる</button></div></div>` : p.memo ? `<div class="pmemo" onclick="st.memoI=${i};render()">${linkify(p.memo)}</div>` : ''}</div>`).join('')}
+    ${ps.list.map((p, i) => { const ml = trial ? [] : mailsOf(k, p.item), open = st.memoI === i; return `<div class="pw"><div class="prow"><button class="chk ${p.done ? 'd' : ''}" onclick="toggleProc(${i})"><i>${p.done ? '✓' : ''}</i><span>${esc(p.item)}</span><span class="r">${p.done ? `<span class="muted">${esc(String(p.done).slice(5).replace('-', '/'))} 完了</span>` : p.due ? `${md(p.due)} ${limTag(p.due)}` : '<span class="muted">期限未入力</span>'}</span></button>${trial ? '' : `<button class="pmb ${p.memo || ml.length ? 'has' : ''}" onclick="st.memoI=${open ? 'null' : i};render()" aria-label="メモとメール">${PENCIL}</button>`}</div>
+      ${open ? `<div class="pmedit"><textarea id="pmText" rows="3" placeholder="メモ">${esc(p.memo || '')}</textarea><div><button onclick="memoSave(${i})">メモを保存</button><button class="plain" onclick="st.memoI=null;render()">閉じる</button></div>
+        <div class="mledit"><b>${MAIL_IC}関連メール</b>${mailChips(ml, true)}<input id="mlUrl" inputmode="url" placeholder="Gmailのリンク、または検索する言葉"><input id="mlName" placeholder="名前（例：出願完了メール）"><div><button class="ghost" onclick="addMail(${i})">メールを追加</button><a class="btn ghost" href="${esc(gmailSearch(x[3] || ''))}" target="_blank" rel="noopener">Gmailで探す</a></div></div></div>`
+      : `${p.memo ? `<div class="pmemo" onclick="st.memoI=${i};render()">${linkify(p.memo)}</div>` : ''}${ml.length ? `<div class="pml">${mailChips(ml)}</div>` : ''}`}</div>`; }).join('')}
     ${trial ? '' : clipSec(k, '手続き')}</section>`;
-  $('#view').innerHTML = `<section class="card dhead"><button class="plain" onclick="st.procOf=null;st.memoI=null;render()">‹ 受験校の一覧</button><h2 style="margin-top:6px">${esc(schoolName(x))} ${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}</h2>
-    <div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}</span><span>試験 ${ex ? md(ex) : '未定'} ${ex ? limTag(ex) : ''}</span></div>
-    ${tent && !viewer() ? `<button style="width:100%;margin-top:8px" onclick="setDecided(${o.row})">決定にする</button>` : ''}${trialBtns(x)}</section>
-    <div class="dgrid"><div class="dy">${yokoCard(trial ? k.replace(/^（試）/, '') : k)}</div><div class="dp">${procCard}</div><div class="dv">${trial ? '' : `<section class="card">${clipSec(k, '会場')}${clipSec(k, '時間')}</section>`}</div></div>${delClipSheet()}`;
+  const sub = [x[1], x[6], x[16]].filter(Boolean).map(esc).join('・');
+  $('#view').innerHTML = `<section class="card dhead"><div class="dh1"><button class="back" onclick="st.procOf=null;st.memoI=null;st.sdEdit=null;render()" aria-label="受験校の一覧へ">‹</button><h2>${esc(schoolName(x))}</h2>${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}<span class="dex">試験 <b>${ex ? md(ex) : '未定'}</b> ${ex ? limTag(ex) : ''}</span></div>
+    <div class="dh2"><span class="muted">${sub}</span><span class="dhb">${trial ? '' : `<a class="btn ghost" href="${esc(gmailSearch(x[3] || ''))}" target="_blank" rel="noopener">${MAIL_IC}Gmail</a>`}${tent && !viewer() && !trial ? `<button onclick="setDecided(${o.row})">決定にする</button>` : ''}</span></div>${trialBtns(x)}</section>
+    <div class="dgrid"><div class="dy">${yokoCard(trial ? k.replace(/^（試）/, '') : k)}</div><div class="dp">${procCard}</div><div class="dv">${trial ? '' : schedCard(k, ex) + `<section class="card">${clipSec(k, '会場')}</section>`}</div></div>${delClipSheet()}`;
   bindClips($('#view'));
-  const ta = $('#pmText'); if (ta) ta.focus();
+  const ta = $('#pmText'); if (ta && !st.memoNoFocus) ta.focus(); st.memoNoFocus = false;
+  const sd = $('#sdL'); if (sd && !sd.value) sd.focus();
 }
 
 /* ---------- 要項比較の並び替え ---------- */
@@ -1098,7 +1162,7 @@ function bindColDrag(box) { // 列見出しを長押し→左右にドラッグ�
 let planView = 'list';
 function renderPlan() {
   header(TAB_TITLE.plan, examCount());
-  const tabs = `<div class="chips" style="margin-bottom:4px"><button class="chip ${planView === 'list' ? 'on' : ''}" onclick="planView='list';render()">受験校</button><button class="chip ${planView === 'cmp' ? 'on' : ''}" onclick="planView='cmp';render()">要項比較</button></div>`;
+  const tabs = `<div class="chips" style="margin-bottom:4px"><button class="chip ${planView === 'list' ? 'on' : ''}" onclick="planView='list';render()">受験校</button><button class="chip ${planView === 'cmp' ? 'on' : ''}" onclick="planView='cmp';render()">要項比較</button><a class="chip gm" href="${GMAIL}" target="_blank" rel="noopener">${MAIL_IC}Gmail</a></div>`;
   if (planView === 'list' && st.procOf) {
     const o = schoolsAll().find(o => skey(o.x) === st.procOf);
     if (o) { renderPlanDetail(o); return; }
@@ -1144,7 +1208,7 @@ function renderPlan() {
   const srt = sortCols(sel.map(k => seen.get(k)), sel), chosen = srt.cols;
   const regd = k => st.data.schools.find(o => skey(o.x) === k);
   const regBtn = c => { const o = regd(c.k); return o ? `<span class="badge ${isTent(o.x) ? 'gray' : 'ok'}" style="white-space:normal;margin-top:6px">受験校に登録済み（${isTent(o.x) ? '候補' : '決定'}）</span>` : viewer() ? `<button class="ghost" style="margin-top:6px;padding:6px 8px;font-size:12px;width:100%" data-reg="${esc(c.k)}">候補に追加</button>` + `<button class="ghost" style="margin-top:6px;padding:6px 8px;font-size:12px;width:100%" data-sug="${esc(c.k)}">本人に提案</button>` : `<button class="ghost" style="margin-top:6px;padding:6px 8px;font-size:12px;width:100%" data-reg="${esc(c.k)}">受験校に追加</button>`; };
-  const head = c => `<th data-col="${esc(c.k)}"><div>${esc(c.univ)}</div><div>${esc(c.fac)} ${esc(c.dep || '')}</div><div class="badge">${esc(c.way || '')}</div><div style="margin-top:6px;display:flex;flex-direction:column;gap:4px">${c.pdf ? `<a class="btn" style="padding:6px 8px;font-size:12px;text-align:center;text-decoration:none" href="${esc(c.pdf)}" target="_blank" rel="noopener">要項PDFを開く</a>` : ''}${c.url && c.url !== c.pdf ? `<a class="btn ghost" style="padding:6px 8px;font-size:12px;text-align:center;text-decoration:none" href="${esc(c.url)}" target="_blank" rel="noopener">公式ページ</a>` : ''}</div><div class="note">${esc(c.year || '')}年度・${esc([...c.states].join('/'))}</div>${regBtn(c)}</th>`;
+  const head = c => `<th data-col="${esc(c.k)}"><div>${esc(c.univ)}</div><div>${esc(c.fac)} ${esc(c.dep || '')}</div><div class="badge">${esc(c.way || '')}</div><div style="margin-top:6px;display:flex;flex-direction:column;gap:4px">${linkBtns(univLinks(c.univ, y.filter(r => kOf(r) === c.k)), 'hb')}</div><div class="note">${esc(yearOf(c.year) || '')}年度・${esc([...c.states].join('/'))}</div>${regBtn(c)}</th>`;
   const sortSel = `<select id="csort" class="mini" aria-label="並び順" onchange="setCsort(this.value)">${CSORT.map(([k, l]) => `<option value="${k}" ${srt.mode === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const grpRow = srt.groups ? `<tr class="grp"><th></th>${srt.groups.map(g => `<th colspan="${g.c}">${esc(g.n)}</th>`).join('')}</tr>` : '';
   const table = chosen.length ? `<section class="card cmpcard"><h2>比較 <span class="srt"><small>${CFG.TARGET_YEAR}年度要項</small>${sortSel}</span></h2><div class="tbl"><table>${grpRow}<tr class="hd"><th>項目</th>${chosen.map(head).join('')}</tr>${items.map(it => `<tr><th>${esc(it)}</th>${chosen.map(c => `<td>${cell(c, it)}</td>`).join('')}</tr>`).join('')}</table></div><p class="muted">「p.○」を押すと要項PDFの該当ページを開きます。出願前には必ず要項の原文で確認してください。</p></section>` : `<section class="card"><p class="muted" style="margin:0">上で学部・方式を選ぶと、ここに横並びで表示されます。</p></section>`;
