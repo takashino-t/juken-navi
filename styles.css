@@ -365,4 +365,34 @@ select.mini{width:auto;padding:4px 26px 4px 10px;font-size:12px;border-radius:99
 .lb{position:fixed;inset:0;z-index:80;background:rgba(10,12,18,.92);overflow:auto;-webkit-overflow-scrolling:touch;padding:calc(48px + env(safe-area-inset-top)) 8px calc(16px + env(safe-area-inset-bottom))}
 .lb img{display:block;width:100%;max-width:1400px;margin:0 auto;height:auto;background:#fff}
 .lbx{position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;width:40px;height:40px;padding:0;border-radius:50%;background:rgba(255,255,255,.16);font-size:24px;line-height:40px}
+/* v1.0.19 公式ページ・Kei-Net／当日のスケジュール／上部の圧縮／Gmail */
+.ycard .ybtns{flex-wrap:wrap;align-items:center}.ycard .ybtns .btn{flex:1 1 auto;white-space:nowrap;padding:8px 12px}.ycard .ybtns .pmb{flex:none}
+.btn.kei{background:#F1F2F5;color:var(--sub)}
+.tbl th .btn.hb{display:block;padding:6px 8px;font-size:12px;text-align:center;text-decoration:none}
+.offedit{margin:4px 0 8px}.offedit div{display:flex;gap:8px;margin-top:6px}.offedit button{padding:7px 14px}
+.card.dhead{padding:10px 14px}
+.dh1{display:flex;align-items:center;gap:8px;min-width:0}
+.dh1 .back{flex:none;background:transparent;color:var(--pri);font-size:26px;line-height:1;padding:0 6px 2px 0;font-weight:400}
+.dh1 h2{margin:0;font-size:16px;min-width:0;overflow-wrap:anywhere;display:block}
+.dh1 .dex{margin-left:auto;white-space:nowrap;font-size:13px}.dh1 .dex b{font-weight:600}
+.dh2{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;padding-left:22px}
+.dh2 .muted{font-size:12px}.dhb{display:flex;gap:6px;flex:none}.dhb>*{padding:4px 12px;font-size:13px;text-decoration:none;display:inline-flex;align-items:center;gap:4px}
+@media (max-width:600px){.dh1{flex-wrap:wrap}.dh1 .dex{margin-left:22px;width:100%}}
+svg.mi{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;vertical-align:-2px;margin-right:3px}
+.chips .chip.gm{margin-left:auto;text-decoration:none;display:inline-flex;align-items:center;padding:6px 12px;font-size:13px;color:var(--pri2)}
+.mails{display:flex;flex-wrap:wrap;gap:6px}
+.mail{display:inline-flex;align-items:center;background:var(--pri-bg);border-radius:99px;font-size:12px;max-width:100%}
+.mail a{color:var(--pri2);text-decoration:none;padding:5px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mail .plain{padding:2px 8px 2px 0;color:var(--sub);font-size:14px}
+.pml{margin:-4px 0 10px 32px}
+.mledit{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);display:flex;flex-direction:column;gap:6px}
+.mledit>b{font-size:13px;color:var(--sub);font-weight:600}.mledit input{font-size:14px;padding:8px 10px}
+.mledit div{display:flex;gap:8px;flex-wrap:wrap}.mledit div>*{display:inline-flex;align-items:center;text-decoration:none;padding:7px 14px;font-size:14px;line-height:1.3;font-weight:600}
+.sdrow{display:flex;align-items:baseline;gap:12px;width:100%;background:transparent;color:var(--ink);font-weight:400;text-align:left;padding:9px 2px;border-top:1px solid var(--line);border-radius:0}
+.sched h2+.sdrow{border-top:0}
+.sdrow b{flex:none;width:3.2em;font-variant-numeric:tabular-nums;color:var(--pri2)}.sdrow span{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.45}.sdrow .badge{flex:none}
+.sdform{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:6px;padding:8px 0;border-top:1px solid var(--line)}
+.sdform input{padding:8px 10px;font-size:14px}.sdform div{grid-column:1/-1;display:flex;gap:8px}.sdform button{padding:7px 14px}.sdform .del{color:var(--bad)}
+.sdadd{width:100%;margin:8px 0 4px;padding:9px}
+.sched .clip{margin-top:6px}
 :root{--css-ok:1}
