@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.19', APP_RELEASED = '2026-12-11';
+const APP_VERSION = '1.0.20', APP_RELEASED = '2026-12-11';
 const CHANGELOG = [
+  ['1.0.20', '2026-12-11', '起動時や画面の表示中に問題が起きても真っ白にならないよう、原因の表示と「開き直す」「キャッシュを消して開き直す」ボタンを出すように（記録は消えません）'],
   ['1.0.19', '2026-12-11', '受験校の詳細：要項欄に「公式ページ」（大学の公式サイト）と「Kei-Net」を別々のボタンで表示（公式ページのリンク先は鉛筆ボタンで変更可）／年度表示の誤判定を修正／右列の一番上に「当日のスケジュール」（時刻と項目を自由に追加、試験時間・乗換案内の資料も同じ欄に）／上部の校名・試験日の欄を2行に圧縮／Gmailを開くボタンと、手続きごとに関連メールのリンク（複数）を保存'],
   ['1.0.18', '2026-12-11', 'Plan：要項比較の並び替え（手動＝列見出しを長押しして左右へ移動／試験日順／大学ごと／学部系統ごと）。受験校の詳細に、手続きごとのメモ、試験会場・試験時間・手続きの資料（スクショや文字を貼り付けて保存）、要項の情報（科目・配点・要項PDF・公式ページ）を追加。iPad横画面は「要項｜手続き｜会場・時間」の3列'],
   ['1.0.17', '2026-12-11', '更新直後に画面のデザインが読み込めず文字だけの表示になることがある不具合を修正（読み込めていなければ自動で取り直し、直らなければ古いキャッシュを消して開き直す）'],
@@ -424,7 +425,17 @@ function examCount() {
   const days = Math.round((new Date(t.date + 'T00:00:00') - today0()) / 864e5);
   return days >= 0 && !isNaN(days) ? `<button class="count plain" onclick="go('settings')" aria-label="カウントダウンの設定"><p>${esc(t.name)}まで</p><b>${days}<span style="font-size:14px">日</span></b></button>` : '';
 }
+/* 描画で例外が出ても真っ白にしない：原因の表示と復旧ボタンを出す（記録は端末とシートに残る） */
+function logErr(m) { try { const a = load('jn_errs', []); a.push(nowStr() + ' v' + APP_VERSION + ' ' + String(m).slice(0, 300)); save('jn_errs', a.slice(-8)); localStorage.setItem('jn_lasterr', a[a.length - 1]); } catch { } }
 function render() {
+  try { renderMain(); window.__jnOK = true; }
+  catch (e) {
+    logErr((e && e.stack || e).toString().split('\n').slice(0, 3).join(' / '));
+    const v = $('#view'); if (v) { v.className = ''; v.innerHTML = `<section class="card"><h2>画面を表示できませんでした</h2><p class="muted" style="word-break:break-all">${esc(e && e.message || e)}（${esc(st.tab)}）</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button onclick="st.tab='home';st.procOf=null;localStorage.setItem(LS.tab,'home');render()">Todayを開く</button><button class="ghost" onclick="location.reload()">開き直す</button><button class="ghost" onclick="jnReset()">キャッシュを消して開き直す</button></div><p class="muted">記録（送信待ちを含む）は消えません。この画面を撮って送ってください。</p></section>`; }
+    window.__jnOK = true;
+  }
+}
+function renderMain() {
   document.body.classList.toggle('pm', viewer());
   const pmb = $('#pmBar'); if (pmb) pmb.style.display = viewer() ? '' : 'none';
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
@@ -1530,7 +1541,7 @@ function go(t) { st.tab = t; localStorage.setItem(LS.tab, t); window.scrollTo(0,
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => go(b.dataset.tab));
 
 /* 起動 */
-window.addEventListener('error', e => toast('エラー：' + (e.message || '不明') + '（この画面を撮って送ってください）'));
+window.addEventListener('error', e => { logErr((e.message || '不明') + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno); toast('エラー：' + (e.message || '不明') + '（この画面を撮って送ってください）'); });
 window.addEventListener('unhandledrejection', e => toast('エラー：' + (e.reason && e.reason.message || e.reason) + '（この画面を撮って送ってください）'));
 if (st.demo && !st.data.schools.length && !st.data.profile.登録日) st.data = demoData();
 function demoData() { // デモ表示用の架空データ（実在の大学・個人情報は含めない）

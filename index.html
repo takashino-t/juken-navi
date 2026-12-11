@@ -31,5 +31,14 @@
 <div id="toast"></div>
 <audio id="noise" loop playsinline></audio>
 <script src="app.js"></script>
+<script>
+/* 安全装置：本体（app.js）が読み込めない・起動できないときに真っ白のままにしない。記録（localStorage）は消さない */
+function jnReset() { var done = function () { location.replace(location.pathname + '?r=' + Date.now()); };
+  try { Promise.all([window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }) : 0,
+    navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }) : 0]).then(done, done); } catch (e) { done(); } }
+setTimeout(function () { if (window.__jnOK || /accounts\.google/.test(location.href)) return; var v = document.getElementById('view'); if (!v) return;
+  var m = ''; try { m = localStorage.getItem('jn_lasterr') || ''; } catch (e) { }
+  v.innerHTML = '<section style="background:#fff;border-radius:20px;padding:16px;margin:8px 0"><h2 style="font-size:16px;margin:0 0 8px">画面を表示できませんでした</h2><p style="font-size:13px;color:#5B6170;word-break:break-all">' + m.replace(/[<>&]/g, '') + '</p><button onclick="location.reload()" style="padding:10px 16px;margin:4px 8px 4px 0">開き直す</button><button onclick="jnReset()" style="padding:10px 16px;margin:4px 0">キャッシュを消して開き直す</button><p style="font-size:12px;color:#5B6170">記録（送信待ちを含む）は消えません。この画面を撮って送ってください。</p></section>'; }, 9000);
+</script>
 </body>
 </html>
