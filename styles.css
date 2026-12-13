@@ -405,3 +405,14 @@ svg.mi{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;str
 .sheet .opt[disabled]{opacity:.45}
 .evl[data-sk]{cursor:pointer}
 :root{--css-ok:1}
+.hint-body{white-space:pre-line;margin:0 0 10px;line-height:1.75;font-size:15px}
+.hint-link{display:flex;flex-direction:column;gap:2px;padding:10px 14px;border-radius:12px;background:var(--pri-bg);color:var(--pri2);text-decoration:none;font-weight:600}
+.hint-link small{font-weight:400;color:var(--sub);font-size:12px}
+details.hint-more{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+details.hint-more summary{cursor:pointer;color:var(--pri);font-weight:600;min-height:32px;display:flex;align-items:center}
+details.hint-more .hint-body{margin-top:6px;font-size:14px}
+details.hint-rest>summary{cursor:pointer;font-weight:600;color:var(--sub);list-style:none}
+details.hint-rest>summary::-webkit-details-marker{display:none}
+details.hint-rest .card{padding:12px 0 0;border-radius:0}
+.adv-pend>.card{padding:12px;border:1.5px dashed #E0A36B;margin-bottom:10px}
+details.adv .card{padding:8px 0 0}
