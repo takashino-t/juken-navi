@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.23', APP_RELEASED = '2026-12-12';
+const APP_VERSION = '1.0.24', APP_RELEASED = '2026-12-14';
 const CHANGELOG = [
+  ['1.0.24', '2026-12-14', 'ヒント：保護者が確認して承認したものだけを本人のTodayに表示（保護者のTodayに「確認待ち」）。新しいヒントを2件まで並べ、記事へのリンクと「くわしく」（手順）を開いて読めるように'],
   ['1.0.23', '2026-12-12', '要項比較の検索欄で日本語入力（漢字変換）が乱れる不具合を修正、ひらがな（例：めいじ）でも検索可。学部・方式の状態を「決定／候補／比較表だけ／選ばない」から自由に選び直せるように（要項比較の一覧・比較表の見出し・受験校・カレンダーの予定から同じ画面で変更）。候補・決定はカレンダーとA票にすぐ反映（保護者モードからも決定にできる）。追加直後に状態を変えると送信が止まる不具合、読み直しで送信待ちの変更が一時的に戻る不具合を修正。「A/B/C（2つ）」形式の科目条件を判定に対応'],
   ['1.0.22', '2026-12-11', '「決定」にした大学も外せるように（要項比較の一覧で押す、または受験校の詳細の「外す」）。決定は「候補に戻す」も選べる。外したものは要項比較の一覧に「外した」で残り、選べば候補に戻る'],
   ['1.0.21', '2026-12-11', '要項比較：候補から外した学部・方式が「比べる学部・方式を選ぶ」から見えなくなる不具合を修正（一度でも受験校リストに入れたもの・選んだものは絞り込みに関係なく常に表示、外したものは「外した」の印）。大学・学部・学科・方式の検索欄を追加。見つからないときは「Claudeに要項を調べてもらう」か「手入力で候補に追加」'],
@@ -269,14 +270,37 @@ function pushShare() {
   st.queue = st.queue.filter(o => o.type !== 'share'); save(LS.queue, st.queue);
   enqueue({ type: 'share', rows: shareRows(), target: '共有_勉強時間', summary: '共有する勉強時間を更新（' + ({ none: '共有しない', week: '週の合計', day: '日ごとの合計' })[st.priv.share] + '）' }, true);
 }
-function adviceToggle(row) { const a = st.data.advice.find(a => a.row === row); if (!a) return; const show = a.show === '表示' ? '非表示' : '表示'; enqueue({ type: 'advice', row, show, target: 'アドバイス', summary: `${a.id || row} を${show}` }); }
+function adviceSet(row, show) { const a = st.data.advice.find(a => a.row === row); if (!a || a.show === show) return; enqueue({ type: 'advice', row, show, target: 'アドバイス', summary: `${a.id || row} を${show}` }); }
+const hintOpen = new Set();
+function hintTog(k, on) { if (on) hintOpen.add(k); else hintOpen.delete(k); }
+function advParts(a) { const s = String(a.body || ''), i = s.indexOf('【くわしく】'); return i < 0 ? { lead: s.trim(), more: '' } : { lead: s.slice(0, i).trim(), more: s.slice(i + 6).trim() }; }
+function advLinkLabel(a) { const c = String(a.ch || ''); return /YouTube|動画/i.test(c) ? '動画を見る' : /論文/.test(c) ? '論文を見る' : '記事を読む'; }
+function adviceView(a, foot = '') {
+  const p = advParts(a);
+  return `<section class="card hint"><h2>${esc(a.theme || 'ヒント')}</h2><p class="hint-body">${esc(p.lead)}</p>
+    ${a.url ? `<a class="hint-link" href="${esc(a.url)}" target="_blank" rel="noopener"><span>${advLinkLabel(a)} ›</span><small>${esc(a.title || '')}${a.ch || a.pub ? '（' + [a.ch, a.views ? '再生' + a.views : '', a.pub].filter(Boolean).map(esc).join('・') + '）' : ''}</small></a>` : ''}
+    ${p.more ? `<details class="hint-more" ${hintOpen.has('m' + a.row) ? 'open' : ''} ontoggle="hintTog('m${a.row}',this.open)"><summary>くわしく</summary><div class="hint-body">${esc(p.more)}</div></details>` : ''}${foot}</section>`;
+}
+function adviceShown() { return (st.data.advice || []).filter(a => a.show === '表示').sort((x, y) => (y.row || 0) - (x.row || 0)); }
+function adviceHome() {
+  const A = adviceShown(), first = A.slice(0, 2).reverse(), rest = A.slice(2);
+  const pend = viewer() ? (st.data.advice || []).filter(a => a.show === '確認待ち') : [];
+  return (pend.length ? `<section class="card"><h2>確認待ちのヒント <span class="badge warn">${pend.length}件</span></h2><button style="width:100%" onclick="openAdvCheck()">確認する</button></section>` : '')
+    + first.map(a => adviceView(a)).join('')
+    + (rest.length ? `<details class="card hint-rest" ${hintOpen.has('rest') ? 'open' : ''} ontoggle="hintTog('rest',this.open)"><summary>ほかのヒント（${rest.length}件）</summary>${rest.map(a => adviceView(a)).join('')}</details>` : '');
+}
+function openAdvCheck() { go('settings'); setTimeout(() => { const e = $('#advCheck'); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60); }
 function adviceCard() {
-  const A = st.data.advice || [];
-  return `<section class="card"><h2>アドバイスの確認 <small>表示中 ${A.filter(a => a.show === '表示').length}／${A.length}件</small></h2>
-    <p class="muted" style="margin:0 0 6px">Claudeが出典を確認した候補です。根拠を見て、Todayに出すかどうかを切り替えられます。</p>
-    ${A.length ? A.map(a => `<details class="adv"><summary><span>${esc(a.theme || '')}</span><span class="badge ${a.show === '表示' ? 'ok' : 'gray'}">${esc(a.show || '未設定')}</span></summary>
-      <p style="margin:6px 0">${esc(a.body)}</p><p class="muted" style="margin:0">出典：<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a>（${esc(a.ch || '')}${a.views ? '・再生' + esc(a.views) : ''}${a.pub ? '・' + esc(a.pub) : ''}）<br>判定理由：${esc(a.why || '—')}<br>確認日：${esc(a.checked || '—')}</p>
-      <button class="ghost" style="width:100%;margin-top:8px" onclick="adviceToggle(${a.row})">${a.show === '表示' ? '表示しない' : '表示する'}</button></details>`).join('') : '<p class="muted">候補はまだありません。</p>'}</section>`;
+  if (!viewer()) return '';
+  const A = st.data.advice || [], pend = A.filter(a => a.show === '確認待ち'), done = A.filter(a => a.show !== '確認待ち');
+  const mark = a => a.show === '表示' ? '<span class="badge ok">表示中</span>' : '<span class="badge gray">' + esc(a.show || '未設定') + '</span>';
+  return `<section class="card" id="advCheck"><h2>ヒントの確認 <small>確認待ち ${pend.length}件・表示中 ${A.filter(a => a.show === '表示').length}件</small></h2>
+    ${pend.length ? pend.map(a => `<div class="adv-pend">${adviceView(a, `<p class="muted" style="margin:8px 0 0">判定理由：${esc(a.why || '—')}／確認日：${esc(a.checked || '—')}</p>
+      <div style="display:flex;gap:8px;margin-top:10px"><button style="flex:1" onclick="adviceSet(${a.row},'表示')">承認して本人に表示</button><button class="ghost" onclick="adviceSet(${a.row},'非表示')">表示しない</button></div>`)}</div>`).join('') : ''}
+    ${done.length ? done.map(a => `<details class="adv"><summary><span>${esc(a.theme || '')}</span>${mark(a)}</summary>
+      ${adviceView(a, `<p class="muted" style="margin:8px 0 0">判定理由：${esc(a.why || '—')}／確認日：${esc(a.checked || '—')}</p>`)}
+      <button class="ghost" style="width:100%;margin-top:8px" onclick="adviceSet(${a.row},'${a.show === '表示' ? '非表示' : '表示'}')">${a.show === '表示' ? '本人に表示しない' : '承認して本人に表示'}</button></details>`).join('') : ''}
+    ${A.length ? '' : '<p class="muted">ヒントはまだありません。</p>'}</section>`;
 }
 function setShare(m) { st.priv.share = m; st.priv.shareAt = nowStr(); privChanged(); render(); toast(m === 'none' ? '勉強時間は自分だけに表示されます' : '選んだ範囲だけを家族と共有します'); }
 function importSheetStudy() {
@@ -676,8 +700,6 @@ function renderHome() {
   const today = new Date(ymd(new Date()) + 'T00:00:00');
   const up = events().filter(e => e.d >= today).slice(0, 5);
   const goal = (+st.data.profile.目標時間 || 4) * 60, done = todayMin();
-  const adv = st.data.advice.filter(a => a.show === '表示');
-  const a = adv.length ? adv[new Date().getDate() % adv.length] : null;
   const kindCls = k => k === '出願締切' || k === '手続締切' ? 'warn' : k === '試験' ? '' : 'gray';
   const sh0 = st.data.shared || [], shKind = sh0[0]?.kind, mon = new Date(today0()); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
   const cur = shKind === '週' ? ymd(mon) : ymd(today0()), sh = sh0.length && !sh0.some(r => r.date === cur) ? sh0.concat([{ kind: shKind, date: cur, min: 0 }]) : sh0;
@@ -685,8 +707,7 @@ function renderHome() {
   $('#view').innerHTML = viewer() ? `${sharedCard}
   <section class="card"><h2>近い予定 <small><a href="#" onclick="go('cal');return false">すべて</a></small></h2>
     ${up.length ? up.map(e => evLine(e, true)).join('') : '<p class="muted">受験校リストに日程を入れると、ここに表示されます。</p>'}</section>
-  ${a ? `<section class="card"><h2>${esc(a.theme || 'ヒント')} <small>確認済み ${esc(a.checked)}</small></h2><p style="margin:0 0 8px">${esc(a.body)}</p>
-    <p class="src muted">出典：<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a>（${esc(a.ch)}${a.views ? '・再生' + esc(a.views) : ''}）</p></section>` : ''}
+  ${adviceHome()}
   <section class="card">${syncBadge()}</section>` : `
   <section class="card"><h2>今日の勉強 <small>目標 ${goal / 60}時間</small></h2>
     <div class="today">${ring(done, goal)}<div><div class="big" style="text-align:left;margin:0">${Math.floor(done / 60)}<small style="font-size:16px">時間</small>${done % 60}<small style="font-size:16px">分</small></div>
@@ -695,8 +716,7 @@ function renderHome() {
   ${localStorage.getItem('jn_mtn') === '1' ? mountainCard() : ''}${stackCard()}
   <section class="card"><h2>近い予定 <small><a href="#" onclick="go('cal');return false">すべて</a></small></h2>
     ${up.length ? up.map(e => evLine(e, true)).join('') : '<p class="muted">受験校リストに日程を入れると、ここに表示されます。</p>'}</section>
-  ${a ? `<section class="card"><h2>${esc(a.theme || 'ヒント')} <small>確認済み ${esc(a.checked)}</small></h2><p style="margin:0 0 8px">${esc(a.body)}</p>
-    <p class="src muted">出典：<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a>（${esc(a.ch)}${a.views ? '・再生' + esc(a.views) : ''}）</p></section>` : ''}
+  ${adviceHome()}
   <section class="card">${syncBadge()}</section>`;
   bindStack();
 }
