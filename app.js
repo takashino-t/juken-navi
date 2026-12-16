@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.24', APP_RELEASED = '2026-12-14';
+const APP_VERSION = '1.0.25', APP_RELEASED = '2026-12-14';
 const CHANGELOG = [
+  ['1.0.25', '2026-12-14', '公開直後でも最新の版を確実に読み込むように。本人モードの設定画面にも「保護者の確認待ちのヒント」と「保護者モードで確認する」を表示'],
   ['1.0.24', '2026-12-14', 'ヒント：保護者が確認して承認したものだけを本人のTodayに表示（保護者のTodayに「確認待ち」）。新しいヒントを2件まで並べ、記事へのリンクと「くわしく」（手順）を開いて読めるように'],
   ['1.0.23', '2026-12-12', '要項比較の検索欄で日本語入力（漢字変換）が乱れる不具合を修正、ひらがな（例：めいじ）でも検索可。学部・方式の状態を「決定／候補／比較表だけ／選ばない」から自由に選び直せるように（要項比較の一覧・比較表の見出し・受験校・カレンダーの予定から同じ画面で変更）。候補・決定はカレンダーとA票にすぐ反映（保護者モードからも決定にできる）。追加直後に状態を変えると送信が止まる不具合、読み直しで送信待ちの変更が一時的に戻る不具合を修正。「A/B/C（2つ）」形式の科目条件を判定に対応'],
   ['1.0.22', '2026-12-11', '「決定」にした大学も外せるように（要項比較の一覧で押す、または受験校の詳細の「外す」）。決定は「候補に戻す」も選べる。外したものは要項比較の一覧に「外した」で残り、選べば候補に戻る'],
@@ -290,8 +291,9 @@ function adviceHome() {
     + (rest.length ? `<details class="card hint-rest" ${hintOpen.has('rest') ? 'open' : ''} ontoggle="hintTog('rest',this.open)"><summary>ほかのヒント（${rest.length}件）</summary>${rest.map(a => adviceView(a)).join('')}</details>` : '');
 }
 function openAdvCheck() { go('settings'); setTimeout(() => { const e = $('#advCheck'); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60); }
+function toViewerCheck() { localStorage.setItem('jn_viewer', '1'); openAdvCheck(); toast('保護者モードに切り替えました'); }
 function adviceCard() {
-  if (!viewer()) return '';
+  if (!viewer()) { const n = (st.data.advice || []).filter(a => a.show === '確認待ち').length; return !n ? '' : `<section class="card"><h2>保護者の確認待ちのヒント <span class="badge warn">${n}件</span></h2><button class="ghost" style="width:100%" onclick="toViewerCheck()">保護者モードで確認する</button></section>`; }
   const A = st.data.advice || [], pend = A.filter(a => a.show === '確認待ち'), done = A.filter(a => a.show !== '確認待ち');
   const mark = a => a.show === '表示' ? '<span class="badge ok">表示中</span>' : '<span class="badge gray">' + esc(a.show || '未設定') + '</span>';
   return `<section class="card" id="advCheck"><h2>ヒントの確認 <small>確認待ち ${pend.length}件・表示中 ${A.filter(a => a.show === '表示').length}件</small></h2>
