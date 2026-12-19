@@ -419,3 +419,36 @@ details.hint-rest>summary::-webkit-details-marker{display:none}
 details.hint-rest .card{padding:12px 0 0;border-radius:0}
 .adv-pend>.card{padding:12px;border:1.5px dashed #E0A36B;margin-bottom:10px}
 details.adv .card{padding:8px 0 0}
+/* 一覧比較（1方式＝1行・列幅固定・見出しと大学列を固定） */
+@media (min-width:768px){#view.plan-tbl{column-count:1!important}}
+.ltctl{padding:12px}.ltctl .csearch{margin-bottom:8px}
+.ltbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.ltbar .seg{flex:1 1 auto;margin:0}.ltbar select.mini{width:auto}
+.ltcard{padding:0;overflow:hidden}
+.ltbl{overflow:auto;-webkit-overflow-scrolling:touch;max-height:calc(100dvh - 160px);overscroll-behavior:contain}
+.ltbl table{border-collapse:separate;border-spacing:0;font-size:12px;line-height:1.3;table-layout:fixed;width:max-content}
+.ltbl th,.ltbl td{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:5px 4px;vertical-align:middle;text-align:center;background:var(--card);font-variant-numeric:tabular-nums;width:46px;min-width:46px;max-width:46px;overflow-wrap:anywhere}
+.ltbl td small,.ltbl th small{display:block;font-size:10px;color:var(--sub);font-weight:400;line-height:1.2}
+.ltbl thead th{position:sticky;z-index:3;background:#F1F3F7;font-weight:600;font-size:11px;color:var(--sub)}
+.ltbl thead tr.g1 th{top:0;height:22px;padding:3px 4px}.ltbl thead tr.g2 th{top:22px}
+.ltbl thead th.gh{color:var(--ink);border-bottom:1px solid var(--line);background:#E8EBF2}.ltbl thead th.gh0{background:#F1F3F7}
+.ltbl th.fx{position:sticky;left:0;z-index:2;width:150px;min-width:150px;max-width:150px;text-align:left;font-weight:400;cursor:pointer;box-shadow:1px 0 0 var(--line)}
+.ltbl thead th.fx{z-index:4;vertical-align:bottom}
+.ltbl tbody th.fx b{font-size:12.5px}.ltbl tbody th.fx small.w{color:var(--ink);font-size:10.5px}
+.ltbl .c-st{width:40px;min-width:40px;max-width:40px}
+.ltbl .c-ex,.ltbl .c-ad,.ltbl .c-an,.ltbl .c-pr{width:44px;min-width:44px;max-width:44px}
+.ltbl .c-eng,.ltbl .c-jpn,.ltbl .c-math,.ltbl .c-kt{width:42px;min-width:42px;max-width:42px}.ltbl .c-tot{width:50px;min-width:50px;max-width:50px}
+.ltbl .c-geo,.ltbl .c-oth,.ltbl .c-sel{width:54px;min-width:54px;max-width:54px}
+.ltbl .c-dev,.ltbl .c-rate{width:52px;min-width:52px;max-width:52px}
+.ltbl .c-form{width:96px;min-width:96px;max-width:96px;font-size:11px}.ltbl .c-engx,.ltbl .c-mr,.ltbl .c-local,.ltbl .c-pos{width:72px;min-width:72px;max-width:72px;font-size:11px}
+.ltbl .c-fee{width:56px;min-width:56px;max-width:56px}
+.ltbl .c-src{width:280px;min-width:280px;max-width:280px;text-align:left}
+.ltbl .raw{font-size:11px;line-height:1.35}.ltbl .raw.sub{color:var(--sub);font-size:10px;margin-top:2px}
+.ltbl .c-tot b{font-size:13px}.ltbl span.b{font-weight:600}
+.ltbl .nd{color:#C3C7D0}
+.ltbl .tk{display:inline-block;font-size:10.5px;padding:2px 4px;border-radius:6px;font-weight:600}
+.ltbl .tk.dec{background:var(--ok-bg);color:var(--ok)}.ltbl .tk.tent{background:var(--pri-bg);color:var(--pri)}.ltbl .tk.cmp{background:#F1F3F7;color:var(--sub)}.ltbl .tk.kt{background:var(--warn-bg);color:var(--warn)}
+.ltbl tbody tr.dec th.fx{box-shadow:inset 3px 0 0 var(--ok),1px 0 0 var(--line)}.ltbl tbody tr.tent th.fx{box-shadow:inset 3px 0 0 var(--pri),1px 0 0 var(--line)}
+.ltbl tbody tr:nth-child(even) td{background:#FAFBFC}
+.ltbl tbody tr.nu>*{border-top:2px solid var(--sub)}
+.ltbl button.th{padding:0;font:inherit;color:inherit;background:none;border:0;width:100%;text-align:inherit}
+@media (max-width:600px){.ltbl th.fx{width:118px;min-width:118px;max-width:118px}.ltbl{max-height:calc(100dvh - 150px)}.ltctl .seg button{font-size:13px;padding:7px 0}}

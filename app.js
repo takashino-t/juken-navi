@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.26', APP_RELEASED = '2026-12-19';
+const APP_VERSION = '1.0.27', APP_RELEASED = '2026-12-20';
 const CHANGELOG = [
+  ['1.0.27', '2026-12-20', 'Planに「一覧比較」を追加：1学部・1方式を1行にし、試験日・出願締切・発表・手続締切、位置づけ・模試判定、募集人員、河合塾ボーダー（偏差値・共テ得点率）、教科別の配点（英・国・数・地歴公・選択・他・共テ・計）、解答形式（マーク・記述）、英語外部試験、前年の倍率・最低点、数学の範囲、地方会場、検定料、要項の記載を同じ列幅で並べる。大学・学部・方式の列と見出しは固定、見出しを押すと並べ替え。要項比較にも募集人員・解答形式・数学の範囲・前年実績を表示'],
   ['1.0.26', '2026-12-19', 'Googleへのログインが切れてシートの最新を読み込めていないときは、どの画面でも上部に赤い帯で「いつの内容か」と「再接続して読み込む」ボタンを表示（古い内容のまま学部・方式が出ないことに気づけるように）。Plan の受験校一覧で、決定した大学のカードにも方式（例：大学入学共通テスト利用入学試験 前期日程 6科目方式）を表示'],
   ['1.0.25', '2026-12-14', '公開直後でも最新の版を確実に読み込むように。本人モードの設定画面にも「保護者の確認待ちのヒント」と「保護者モードで確認する」を表示'],
   ['1.0.24', '2026-12-14', 'ヒント：保護者が確認して承認したものだけを本人のTodayに表示（保護者のTodayに「確認待ち」）。新しいヒントを2件まで並べ、記事へのリンクと「くわしく」（手順）を開いて読めるように'],
@@ -1083,7 +1084,7 @@ function memoSave(i) {
 const PENCIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
 
 /* ---------- 要項の情報（要項比較と同じデータ） ---------- */
-const YORDER = ['出願期間', '試験日', '合格発表日', '入学手続締切日', '入学検定料', '試験科目・配点', '第1段階選抜'];
+const YORDER = ['出願期間', '試験日', '合格発表日', '入学手続締切日', '募集人員', '入学検定料', '試験科目・配点', '解答形式', '数学の範囲', '英語外部試験', '難易度（河合塾）', '前年実績', '第1段階選抜'];
 const yItems = rows => [...new Set(rows.map(r => r.item))].filter(it => it !== '必要科目（判定用）').sort((a, b) => ((YORDER.indexOf(a) + 1) || 99) - ((YORDER.indexOf(b) + 1) || 99));
 const yPage = r => { const n = String(r.page || '').match(/\d+/); const base = r.pdf || r.url; return r.page ? `<a href="${esc(base)}${r.pdf && n ? '#page=' + n[0] : ''}" target="_blank" rel="noopener">p.${esc(r.page)}</a>` : ''; };
 /* 年度の判定：全角数字・「2027年度」などの書き方の違いを吸収し、4桁の年が対象年度より前のときだけ「前年度以前」と表示 */
@@ -1232,12 +1233,13 @@ function bindColDrag(box) { // 列見出しを長押し→左右にドラッグ�
 let planView = 'list';
 function renderPlan() {
   header(TAB_TITLE.plan, examCount());
-  const tabs = `<div class="chips" style="margin-bottom:4px"><button class="chip ${planView === 'list' ? 'on' : ''}" onclick="planView='list';render()">受験校</button><button class="chip ${planView === 'cmp' ? 'on' : ''}" onclick="planView='cmp';render()">要項比較</button><a class="chip gm" href="${GMAIL}" target="_blank" rel="noopener">${MAIL_IC}Gmail</a></div>`;
+  const tabs = `<div class="chips" style="margin-bottom:4px"><button class="chip ${planView === 'list' ? 'on' : ''}" onclick="planView='list';render()">受験校</button><button class="chip ${planView === 'tbl' ? 'on' : ''}" onclick="planView='tbl';render()">一覧比較</button><button class="chip ${planView === 'cmp' ? 'on' : ''}" onclick="planView='cmp';render()">要項比較</button><a class="chip gm" href="${GMAIL}" target="_blank" rel="noopener">${MAIL_IC}Gmail</a></div>`;
   if (planView === 'list' && st.procOf) {
     const o = schoolsAll().find(o => skey(o.x) === st.procOf);
     if (o) { renderPlanDetail(o); return; }
     st.procOf = null;
   }
+  if (planView === 'tbl') { renderTbl(tabs); return; }
   if (planView === 'list') {
     const live = schoolsAll().filter(o => o.x[20] !== '辞退'), dec = live.filter(o => !isTent(o.x)), ten = live.filter(o => isTent(o.x));
     const card = o => { const x = o.x, tent = realTent(x), ps = procState(x), ex = serialToDate(x[2]);
@@ -1318,6 +1320,100 @@ function renderPlan() {
   $('#view').querySelectorAll('[data-reg]').forEach(b => b.onclick = () => { st.regKey = b.dataset.reg; st.regDraft = { state: '検討中', pos: '' }; render(); });
   bindPick();
   bindColDrag($('#view .cmpcard .tbl'));
+}
+/* 一覧比較：1方式＝1行。列幅をそろえ、重要項目（状態・日程・募集・ボーダー・教科別配点・解答形式・英語外部試験・前年実績・検定料）を横に並べる */
+const z2h = t => String(t ?? '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248));
+const shortUniv = u => String(u || '').replace(/(大学|大學)$/, '');
+const shortWay = w => String(w || '').replace(/大学入学共通テスト利用入学試験/, '共テ利用').replace(/入学試験/g, '').replace(/\s+/g, ' ').trim();
+const SUBJ_AB = [['日本史', '日'], ['世界史', '世'], ['地理', '地'], ['政治・経済', '政経'], ['公民', '公'], ['数学', '数'], ['国語', '国'], ['英語', '英'], ['理科', '理'], ['情報', '情'], ['地歴', '地歴']];
+const subjAb = t => SUBJ_AB.reduce((s, [a, b]) => s.split(a).join(b), String(t || '')).replace(/から/, '');
+/* 「試験科目・配点」（または「配点内訳」）の文を、英・国・数・地歴公・選択・他・共テ・計 の列に振り分ける。配点が書かれていない科目は「○」 */
+function haiCols(t) {
+  t = z2h(t); const out = {}, add = (c, v, lab) => { const o = out[c] ||= { v: 0, n: 0, mark: false, lab: [] }; if (v == null) o.mark = true; else { o.v += v; o.n++; } if (lab) o.lab.push(lab); };
+  if (!t.trim()) return out;
+  const tot = t.match(/計\s*(\d+)/), ktOnly = /^共通テストのみ/.test(t);
+  let head = '', body = t; const ci = t.search(/[：:]/); if (ci >= 0) { head = t.slice(0, ci); body = t.slice(ci + 1); }
+  const both = !ktOnly && /共通テスト/.test(head + (ci < 0 ? t : '')) && /2次|二次|個別/.test(head + (ci < 0 ? t : ''));
+  if (both) { const m = head.match(/共通テスト\s*(\d{3,})/); add('kt', m ? +m[1] : null); }
+  body.replace(/（[^（）]*）|\([^()]*\)/g, '').split(/[・、＋+，]/).forEach(tok => {
+    tok = tok.trim(); if (!tok || /^計/.test(tok)) return;
+    const m = tok.match(/^(.*?)\s*(\d+)\s*点?$/); let name = (m ? m[1] : tok).replace(/各\s*$/, '').trim(), v = m ? +m[2] : null;
+    const k = tok.match(/(\d)科目/); if (v != null && /各/.test(tok) && k) v *= +k[1];
+    if (!name || /^(共通テストのみ|個別)\s*計?$/.test(name)) return;
+    if (/共通テスト|共テ/.test(name)) { if (!ktOnly) add('kt', v); return; }
+    if (/資格|検定|スコア/.test(name)) { if (v != null) add('eng', v, '資格'); return; }
+    if (/から|か|\/|／|選択|いずれか/.test(name)) return add('sel', v, subjAb(name.replace(/から\s*(\d)\s*科目/, ' 中$1').replace(/から/, '').replace(/か/g, '/')));
+    if (/英|外国語/.test(name)) return add('eng', v);
+    if (/国語|現代文|古文/.test(name)) return add('jpn', v);
+    if (/数/.test(name)) return add('math', v);
+    if (/日本史|世界史|地理|地歴|公民|政経|政治|倫理|歴史/.test(name)) return add('geo', v, subjAb(name));
+    add('oth', v, name);
+  });
+  if (tot) out.tot = { v: +tot[1], n: 1, lab: [] };
+  else { const cs = Object.values(out); if (cs.length && cs.every(o => !o.mark && o.n)) out.tot = { v: cs.reduce((a, o) => a + o.v, 0), n: 1, lab: [], calc: true }; }
+  out.mode = ktOnly ? '共テのみ' : both ? '共テ＋個別' : '個別';
+  return out;
+}
+const rangeOf = (t, re) => { const m = z2h(t).match(re); return m ? m[1].replace(/\s/g, '').replace(/[〜～~]/, '〜') : ''; };
+function tblRow(c, y) {
+  const rs = y.filter(r => [r.univ, r.fac, r.dep, r.way].join('｜') === c.k), it = n => rs.find(r => r.item === n), v = n => String((it(n) || {}).val ?? '').trim();
+  const o = findSchool(c.k), x = o ? o.x : [];
+  const subj = v('配点内訳') || v('試験科目・配点') || String(x[17] || '');
+  const h = haiCols(subj), bt = rs.filter(r => r.item === '難易度（河合塾）' || r.item === '試験科目・配点').map(r => r.val + ' ' + (r.note || '')).join(' ');
+  const dev = rangeOf(bt, /ボーダー偏差値\s*([\d.]+(?:\s*[〜～~]\s*[\d.]+)?)/), rate = rangeOf(bt, /得点率\s*([\d.]+(?:\s*[〜～~]\s*[\d.]+)?)/);
+  const sd = (val, last, sx) => { const d = yDate(val, last); if (d && d !== '9999') return d; const s = serialToDate(sx); return s ? ymd(s) : ''; };
+  const past = v('前年実績'), bai = rangeOf(past, /([\d.]+)\s*倍/), low = rangeOf(past, /([\d.]+)\s*[%％]/);
+  const engT = v('英語外部試験') || (/出願要件|必須/.test(bt + subj) && /英語資格|英語外部|英検|TEAP|スコア/.test(bt + subj) ? '必須' : '');
+  const fee = z2h(v('入学検定料') || x[19] || '').match(/\d{1,3}(?:,\d{3})+|\d{4,6}/);
+  const exT = v('試験日');
+  return { ...c, st: kState(c.k), ex: sd(exT, false, x[2]), exMulti: /[〜～~]|、/.test(exT), ad: sd(v('出願期間'), true, x[8]), an: sd(v('合格発表日'), false, x[10]), pr: sd(v('入学手続締切日'), false, x[11]),
+    cap: z2h(v('募集人員')).replace(/名$/, ''), mrange: v('数学の範囲'), pos: String(x[16] || ''), judge: String(x[14] || ''), local: String(x[7] || '') || v('地方試験'), dev, rate, h, subj, form: v('解答形式') || (h.mode === '共テのみ' ? '共テ（マーク）' : ''), eng: engT, bai, low, past, fee: fee ? fee[0].replace(/^(\d+)(\d{3})$/, '$1,$2') : '', states: c.states };
+}
+const TSORT = [['ex', '試験日順'], ['univ', '大学順'], ['dev', 'ボーダー順'], ['tot', '配点（計）順'], ['cap', '募集人員順']];
+const TFLT = [['mine', '決定・候補'], ['cmp', '＋比較中'], ['field', '志望系統'], ['all', 'すべて']];
+function renderTbl(tabs) {
+  const y = st.data.yoko || [], kOf = r => [r.univ, r.fac, r.dep, r.way].join('｜'), seen = new Map();
+  y.forEach(r => { const k = kOf(r); if (!seen.has(k)) seen.set(k, { k, univ: r.univ, fac: r.fac, dep: r.dep, way: r.way, states: new Set() }); seen.get(k).states.add(r.state || '未照合'); });
+  st.data.schools.forEach(o => { const k = skey(o.x); if (!seen.has(k)) seen.set(k, { k, univ: o.x[3], fac: o.x[4], dep: o.x[5], way: o.x[6], states: new Set(['要項データなし']) }); });
+  const flt = localStorage.getItem('jn_tflt') || 'cmp', srt = localStorage.getItem('jn_tsort') || 'ex', dir = +(localStorage.getItem('jn_tdir') || 1);
+  const myFields = String(st.data.profile.志望系統 || '').split('、').filter(Boolean);
+  const fieldOK = c => !myFields.length || myFields.some(f => (f === '商・経営' ? /商|経営/ : f === '国際・外国語' ? /国際|外国語|グローバル/ : f === '総合政策・情報' ? /政策|情報/ : new RegExp(f)).test((c.fac || '') + (c.dep || '')));
+  const cq = String(st.tq || '').trim(), cqs = cq.split(/[\s　]+/).map(srchNorm).filter(Boolean);
+  const all = [...seen.values()].map(c => tblRow(c, y));
+  const rows = all.filter(r => cqs.length ? cqs.every(w => srchHay(r).includes(w)) : flt === 'all' ? true : flt === 'field' ? fieldOK(r) || r.st === 'dec' || r.st === 'tent' : flt === 'cmp' ? ['dec', 'tent', 'cmp'].includes(r.st) : ['dec', 'tent'].includes(r.st));
+  const num = t => { const a = avgNum(t); return isNaN(a) ? null : a; };
+  const key = r => srt === 'univ' ? r.univ + '｜' + (r.ex || '9999') : srt === 'dev' ? num(r.dev) ?? (num(r.rate) != null ? num(r.rate) - 30 : null) : srt === 'tot' ? (r.h.tot ? r.h.tot.v + (r.h.mode === '共テ＋個別' && r.h.kt ? r.h.kt.v : 0) : null) : srt === 'cap' ? num(r.cap) : (r.ex || null);
+  rows.sort((a, b) => { const ka = key(a), kb = key(b); if (ka == null && kb == null) return (a.ex || '9').localeCompare(b.ex || '9'); if (ka == null) return 1; if (kb == null) return -1; const c = typeof ka === 'number' ? ka - kb : String(ka).localeCompare(String(kb)); return (c || (a.ex || '9').localeCompare(b.ex || '9') || a.univ.localeCompare(b.univ)) * (srt === 'univ' ? 1 : dir); });
+  const dm = d => { if (!d) return '<span class="nd">—</span>'; const t = new Date(d + 'T00:00:00'); return `${t.getMonth() + 1}/${t.getDate()}<small>${wd[t.getDay()]}</small>`; };
+  const hc = (r, k) => { const o = r.h[k]; if (!o) return '<span class="nd">—</span>'; const val = o.n ? (o.mark ? o.v + '+' : o.v) : '○'; return `${val}${o.lab.length ? `<small>${esc(o.lab.join('・'))}</small>` : ''}${o.calc ? '<small>合計</small>' : ''}`; };
+  const T = (s, cls = '') => s ? `<span class="${cls}">${esc(s)}</span>` : '<span class="nd">—</span>';
+  const COLS = [ // [キー, 見出し, グループ, 並べ替えキー, セル]
+    ['st', '状態', '', null, r => r.st === 'dec' ? '<b class="tk dec">決定</b>' : r.st === 'tent' ? '<b class="tk tent">候補</b>' : r.st === 'cmp' ? '<b class="tk cmp">比較</b>' : '<span class="nd">—</span>'],
+    ['ex', '試験', '日程', 'ex', r => dm(r.ex) + (r.exMulti ? '<small>ほか</small>' : '')], ['ad', '出願〆', '日程', null, r => dm(r.ad)], ['an', '発表', '日程', null, r => dm(r.an)], ['pr', '手続〆', '日程', null, r => dm(r.pr)],
+    ['pos', '位置づけ', '本人', null, r => T(r.pos)], ['judge', '模試判定', '本人', null, r => T(r.judge, 'b')],
+    ['cap', '募集', '', 'cap', r => T(r.cap)],
+    ['dev', '偏差値', '河合塾ボーダー', 'dev', r => T(r.dev, 'b')], ['rate', '共テ%', '河合塾ボーダー', null, r => T(r.rate ? r.rate + '%' : '', 'b')],
+    ['eng', '英', '配点', null, r => hc(r, 'eng')], ['jpn', '国', '配点', null, r => hc(r, 'jpn')], ['math', '数', '配点', null, r => hc(r, 'math')], ['geo', '地歴公', '配点', null, r => hc(r, 'geo')], ['sel', '選択', '配点', null, r => hc(r, 'sel')], ['oth', '他', '配点', null, r => hc(r, 'oth')], ['kt', '共テ', '配点', null, r => r.h.mode === '共テのみ' ? '<b class="tk kt">のみ</b>' : hc(r, 'kt')], ['tot', '計', '配点', 'tot', r => r.h.tot ? (r.h.mode === '共テ＋個別' && r.h.kt && r.h.kt.n ? `<b>${r.h.kt.v + r.h.tot.v}</b><small>2次${r.h.tot.v}</small>` : `<b>${r.h.tot.v}</b>${r.h.tot.calc ? '<small>合計</small>' : ''}`) : '<span class="nd">—</span>'],
+    ['form', '解答形式', '', null, r => T(r.form)], ['engx', '英語外部', '', null, r => T(r.eng)],
+    ['bai', '倍率', '前年実績', null, r => T(r.bai ? r.bai + '倍' : '')], ['low', '最低点', '前年実績', null, r => T(r.low ? r.low + '%' : '')],
+    ['mr', '数学の範囲', '', null, r => T(r.mrange)], ['local', '地方会場', '', null, r => T(r.local)],
+    ['fee', '検定料', '', null, r => T(r.fee)], ['src', '試験科目・配点（要項の記載）', '', null, r => `<div class="raw">${esc(r.subj) || '<span class="nd">—</span>'}</div>${r.past ? `<div class="raw sub">前年：${esc(r.past)}</div>` : ''}<div class="raw sub">${esc([...r.states].join('/'))}</div>`]];
+  const groups = []; COLS.forEach(c => { const g = groups[groups.length - 1]; if (g && g.n === c[2] && c[2]) g.c++; else groups.push({ n: c[2], c: 1 }); });
+  const arrow = k => srt === k ? (srt === 'univ' ? '' : dir > 0 ? ' ▲' : ' ▼') : '';
+  const head = `<thead><tr class="g1"><th class="fx" rowspan="2"><button class="plain th" data-ts="univ">大学・学部・方式${srt === 'univ' ? ' ▲' : ''}</button></th>${groups.map(g => `<th colspan="${g.c}" class="${g.n ? 'gh' : 'gh0'}">${esc(g.n)}</th>`).join('')}</tr><tr class="g2">${COLS.map(c => `<th class="c-${c[0]}">${c[3] ? `<button class="plain th" data-ts="${c[3]}">${c[1]}${arrow(c[3])}</button>` : c[1]}</th>`).join('')}</tr></thead>`;
+  let prevU = '';
+  const body = rows.map(r => { const nu = srt === 'univ' && prevU && prevU !== r.univ; prevU = r.univ;
+    return `<tr class="${r.st}${nu ? ' nu' : ''}"><th class="fx" data-k="${esc(r.k)}"><b>${esc(shortUniv(r.univ))}</b> ${esc(r.fac || '')}${r.dep ? `<small>${esc(r.dep)}</small>` : ''}<small class="w">${esc(shortWay(r.way))}</small></th>${COLS.map(c => `<td class="c-${c[0]}">${c[4](r)}</td>`).join('')}</tr>`; }).join('');
+  const ctl = `<section class="card ltctl"><div class="csearch"><input id="tq" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="大学・学部・方式で絞り込み（例：明治 商）" value="${esc(st.tq || '')}"></div>
+    <div class="ltbar"><div class="seg">${TFLT.map(([k, l]) => `<button class="${flt === k ? 'on' : ''}" data-tf="${k}">${l}</button>`).join('')}</div><select id="tsort" class="mini" aria-label="並び順">${TSORT.map(([k, l]) => `<option value="${k}" ${srt === k ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="muted">${rows.length}件</span></div></section>`;
+  $('#view').innerHTML = tabs + ctl + `<section class="card ltcard">${rows.length ? `<div class="ltbl"><table>${head}<tbody>${body}</tbody></table></div>` : `<p class="muted" style="margin:0">${cq ? `「${esc(cq)}」に当てはまる学部・方式はありません。` : '当てはまる学部・方式はありません。「すべて」に切り替えると要項データの全方式が並びます。'}</p>`}</section>`;
+  const v = $('#view');
+  v.querySelectorAll('[data-tf]').forEach(b => b.onclick = () => { localStorage.setItem('jn_tflt', b.dataset.tf); render(); });
+  v.querySelectorAll('[data-ts]').forEach(b => b.onclick = () => { const k = b.dataset.ts; if (srt === k) localStorage.setItem('jn_tdir', String(-dir)); else { localStorage.setItem('jn_tsort', k); localStorage.setItem('jn_tdir', k === 'dev' || k === 'tot' || k === 'cap' ? '-1' : '1'); } render(); });
+  const ts = $('#tsort'); if (ts) ts.onchange = () => { localStorage.setItem('jn_tsort', ts.value); localStorage.setItem('jn_tdir', /dev|tot|cap/.test(ts.value) ? '-1' : '1'); render(); };
+  v.querySelectorAll('.ltbl th.fx[data-k]').forEach(t => t.onclick = () => openSt(t.dataset.k));
+  const qi = $('#tq'); if (qi) { let comp = false, tm = 0; const upd = () => { st.tq = qi.value; clearTimeout(tm); tm = setTimeout(() => { const pos = qi.selectionStart; render(); const n = $('#tq'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch { } } }, 250); };
+    qi.addEventListener('compositionstart', () => { comp = true; }); qi.addEventListener('compositionend', () => { comp = false; upd(); }); qi.addEventListener('input', e => { if (comp || e.isComposing) return; upd(); }); }
 }
 function manualAdd() {
   const g = k => ($('#mn_' + k).value || '').trim(), m = { univ: g('univ'), fac: g('fac'), dep: g('dep'), way: g('way') };
