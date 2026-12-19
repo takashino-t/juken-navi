@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.25', APP_RELEASED = '2026-12-14';
+const APP_VERSION = '1.0.26', APP_RELEASED = '2026-12-19';
 const CHANGELOG = [
+  ['1.0.26', '2026-12-19', 'Googleへのログインが切れてシートの最新を読み込めていないときは、どの画面でも上部に赤い帯で「いつの内容か」と「再接続して読み込む」ボタンを表示（古い内容のまま学部・方式が出ないことに気づけるように）。Plan の受験校一覧で、決定した大学のカードにも方式（例：大学入学共通テスト利用入学試験 前期日程 6科目方式）を表示'],
   ['1.0.25', '2026-12-14', '公開直後でも最新の版を確実に読み込むように。本人モードの設定画面にも「保護者の確認待ちのヒント」と「保護者モードで確認する」を表示'],
   ['1.0.24', '2026-12-14', 'ヒント：保護者が確認して承認したものだけを本人のTodayに表示（保護者のTodayに「確認待ち」）。新しいヒントを2件まで並べ、記事へのリンクと「くわしく」（手順）を開いて読めるように'],
   ['1.0.23', '2026-12-12', '要項比較の検索欄で日本語入力（漢字変換）が乱れる不具合を修正、ひらがな（例：めいじ）でも検索可。学部・方式の状態を「決定／候補／比較表だけ／選ばない」から自由に選び直せるように（要項比較の一覧・比較表の見出し・受験校・カレンダーの予定から同じ画面で変更）。候補・決定はカレンダーとA票にすぐ反映（保護者モードからも決定にできる）。追加直後に状態を変えると送信が止まる不具合、読み直しで送信待ちの変更が一時的に戻る不具合を修正。「A/B/C（2つ）」形式の科目条件を判定に対応'],
@@ -454,7 +455,15 @@ function header(title, right = '') {
   const d = new Date();
   const gear = st.tab === 'settings' || st.noGear ? '' : `<button class="gear" onclick="go('settings')" aria-label="設定">${GEAR}</button>`;
   const upd = st.newVer ? `<div class="upd"><span>新しい版（v${esc(st.newVer.version)}）があります</span><button onclick="applyUpdate()">更新</button></div>` : '';
-  $('#top').innerHTML = `<div class="tline"><div><p class="date">${d.getMonth() + 1}月${d.getDate()}日（${wd[d.getDay()]}）</p><h1>${esc(title)}</h1></div><div class="tright">${right}${gear}</div></div>${upd}`;
+  $('#top').innerHTML = `<div class="tline"><div><p class="date">${d.getMonth() + 1}月${d.getDate()}日（${wd[d.getDay()]}）</p><h1>${esc(title)}</h1></div><div class="tright">${right}${gear}</div></div>${upd}${staleBar()}`;
+}
+/* シートから最新を読み込めていないとき（ログイン切れ・読み込み失敗）は、どの画面でも上部に必ず表示する。古い表示のまま気づかないことを防ぐ */
+function staleBar() {
+  if (st.demo || st.loading || !st.meta.lastRead) return '';
+  const fail = st.meta.lastError && String(st.meta.lastError).slice(0, 19) > String(st.meta.lastRead).slice(0, 19);
+  if (authed() && !fail) return '';
+  const msg = !authed() ? 'Googleへのログインが切れているため、シートの最新の内容を読み込めていません' : 'シートの読み込みに失敗しました';
+  return `<div class="upd stale"><span><b>${msg}</b><br>いま表示しているのは ${esc(st.meta.lastRead)} に読み込んだ内容です。その後に追加・変更された受験校や要項（学部・方式）は出ていません。</span><button onclick="${authed() ? 'syncAll()' : 'signIn()'}">${authed() ? '読み込み直す' : 'Googleに再接続して読み込む'}</button></div>`;
 }
 async function checkUpdate() { // 公開中の版と比べ、古ければお知らせ
   try { const r = await fetch('version.json?t=' + Date.now(), REL); if (!r.ok) return; const v = await r.json(); st.latest = v; st.latestAt = nowStr(); st.newVer = v.version !== APP_VERSION ? v : null; render(); } catch { }
@@ -1233,7 +1242,7 @@ function renderPlan() {
     const live = schoolsAll().filter(o => o.x[20] !== '辞退'), dec = live.filter(o => !isTent(o.x)), ten = live.filter(o => isTent(o.x));
     const card = o => { const x = o.x, tent = realTent(x), ps = procState(x), ex = serialToDate(x[2]);
       return `<section class="card ${tent ? 'tent' : ''}"><div onclick="st.procOf='${esc(skey(x))}';render()" style="cursor:pointer"><h2><span>${esc(schoolName(x))} ${tent ? '<span class="badge gray">仮</span>' : '<span class="badge ok">決定</span>'}</span><small>${tent ? '試験 ' + (ex ? md(ex) : '未定') : ps.n + '／' + ps.list.length + ' 完了'}</small></h2>
-      ${tent ? `<div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}${x[16] ? '・' + esc(x[16]) : ''}</span>${ex ? limTag(ex) : ''}</div>` : `<div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div><div class="row"><span>次：${ps.next ? esc(ps.next.item) : 'すべて完了'}</span>${ps.next && ps.next.due ? `<span>${md(ps.next.due)} ${limTag(ps.next.due)}</span>` : ''}</div>`}</div>
+      ${tent ? `<div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}${x[16] ? '・' + esc(x[16]) : ''}</span>${ex ? limTag(ex) : ''}</div>` : `<div class="row"><span class="muted">${esc(x[1] || '')} ${esc(x[6] || '')}${x[16] ? '・' + esc(x[16]) : ''}</span><span class="muted">試験 ${ex ? md(ex) : '未定'}</span></div><div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div><div class="row"><span>次：${ps.next ? esc(ps.next.item) : 'すべて完了'}</span>${ps.next && ps.next.due ? `<span>${md(ps.next.due)} ${limTag(ps.next.due)}</span>` : ''}</div>`}</div>
       ${x.trial ? '' : `<button class="ghost" style="margin-top:6px" data-sk="${esc(skey(x))}" onclick="openSt(this.dataset.sk)">状態を変える</button>`}${trialBtns(x)}</section>`; };
     $('#view').innerHTML = tabs + (live.length ? `<p class="muted" style="margin:0 4px">決定 ${dec.length}校／仮置き ${ten.length}校${viewer() && trialList().length ? `（うち「（試）」は保護者の試し置き ${trialList().length}校・この端末だけ）` : ''}</p>` + dec.map(card).join('') + ten.map(card).join('') : '<section class="card"><p class="muted">受験校リストが空です。「Explore」の提案から採用するか、シートに入力してください。</p></section>');
     return;
