@@ -204,6 +204,9 @@ button.xs{font-size:11px;padding:2px 6px}
 .gear svg{width:20px;height:20px}
 .upd{margin-top:10px;background:#FFF4E8;border-radius:14px;padding:8px 8px 8px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13.5px}
 .upd button{padding:6px 14px}
+.upd.stale{background:#FDE8E6;align-items:center;flex-wrap:wrap;padding:10px 10px 10px 14px}
+.upd.stale>span{flex:1 1 260px}
+.upd.stale button{flex:none;white-space:nowrap}
 #tabs svg.ic{width:22px;height:22px}
 #tabs button{letter-spacing:.01em;font-weight:600}
 .snd{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
