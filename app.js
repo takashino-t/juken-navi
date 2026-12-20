@@ -4,8 +4,9 @@
  * 書き込みは必ず送信待ちキューを経由し、成功するまで端末に残す（データを失わない）。
  */
 const CFG = window.APP_CONFIG || {};
-const APP_VERSION = '1.0.29', APP_RELEASED = '2026-12-20';
+const APP_VERSION = '1.0.30', APP_RELEASED = '2026-12-20';
 const CHANGELOG = [
+  ['1.0.30', '2026-12-20', '共通テストの成績を使う方式に「出願方法」を追加：要項比較・受験校詳細に要項の記載（Web方式／チケット方式、書類郵送の締切が消印有効か必着か）、一覧比較に「出願方法」の列（共テ成績・書類郵送）、受験校の手続きに「共通テスト成績の提供手続」（Web方式は申込番号等の入力、チケット方式は成績請求チケットの印刷・貼付）を表示'],
   ['1.0.29', '2026-12-20', '一覧比較：前年の最低点の得点率が学科ごとに違うとき「66.3〜69.4%」のように幅で表示'],
   ['1.0.28', '2026-12-20', '一覧比較：前年の倍率が学科ごとに違うとき「3.0〜3.7倍」のように幅で表示'],
   ['1.0.27', '2026-12-20', 'Planに「一覧比較」を追加：1学部・1方式を1行にし、試験日・出願締切・発表・手続締切、位置づけ・模試判定、募集人員、河合塾ボーダー（偏差値・共テ得点率）、教科別の配点（英・国・数・地歴公・選択・他・共テ・計）、解答形式（マーク・記述）、英語外部試験、前年の倍率・最低点、数学の範囲、地方会場、検定料、要項の記載を同じ列幅で並べる。大学・学部・方式の列と見出しは固定、見出しを押すと並べ替え。要項比較にも募集人員・解答形式・数学の範囲・前年実績を表示'],
@@ -761,9 +762,11 @@ function limTag(d, pre = '') { const n = daysTo(d); if (n == null) return ''; if
 function procList(x) {
   const D = c => serialToDate(x[c]), apply = D(8), exam = D(2), ann = D(10), proc = D(11), kind = x[9] ? `（${x[9]}）` : '';
   const before = (d, n) => { if (!d) return null; const t = new Date(d); t.setDate(t.getDate() - n); return t; };
-  const kyotsu = x[1] === '共テ利用';
-  return [['募集要項を入手', apply], ['出願登録', apply], ['検定料の支払い', apply], [`出願書類の提出${kind}`, apply],
-    ...(kyotsu ? [] : [['受験票を印刷・確認', before(exam, 3)]]), ['合格発表を確認', ann], ['入学手続（合格した場合）', proc]].map(([item, due]) => ({ item, due }));
+  const kyotsu = x[1] === '共テ利用', awr = yokoOf(x).find(r => r.item === '出願方法'), aw = awOf(awr && awr.val);
+  const awHint = aw.m === 'Web' ? 'Web方式：大学の出願サイトで共テ出願サイトの申込番号・ユーザID・パスワードを入力（チケット不要）' : aw.m === 'チケット' ? 'チケット方式：共テ出願サイトで成績請求チケットを発行・A4印刷し、志願票に貼って郵送' : '方式（Web方式／チケット方式）は要項で確認';
+  const ktStep = awr || kyotsu || /共テ|共通テスト/.test(x[6] || '') ? [['共通テスト成績の提供手続', apply, awHint]] : [];
+  return [['募集要項を入手', apply], ['出願登録', apply], ...ktStep, ['検定料の支払い', apply], [`出願書類の提出${kind}`, apply, aw.post ? '郵送：' + aw.post : ''],
+    ...(kyotsu ? [] : [['受験票を印刷・確認', before(exam, 3)]]), ['合格発表を確認', ann], ['入学手続（合格した場合）', proc]].map(([item, due, hint]) => ({ item, due, hint: hint || '' }));
 }
 function procState(x) {
   const key = skey(x), list = procList(x), done = st.data.procs || [];
@@ -815,6 +818,8 @@ let aEdit = false;
 const VMAP = { '（': '︵', '）': '︶', '(': '︵', ')': '︶', '「': '﹁', '」': '﹂', '【': '︻', '】': '︼', '［': '﹇', '］': '﹈', '[': '﹇', ']': '﹈', 'ー': '丨', '－': '丨', '-': '丨', '―': '丨', '〜': '≀', '～': '≀', '~': '≀', '：': '︰', ':': '︰', '、': '︑', '。': '︒' };
 const vtext = s => String(s ?? '').replace(/[（）()「」【】［］\[\]ー－\-―〜～~：:、。]/g, ch => VMAP[ch] || ch);
 /* 受験校の行に対応する要項データ（大学｜学部｜学科｜方式が一致するもの） */
+/* 出願方法（共通テストの成績の出し方）：要項データの項目「出願方法」の文から Web方式／チケット方式 と郵送の締切の種類を読む */
+const awOf = t => { t = String(t || ''); return { m: !t ? '' : /未確認/.test(t) ? '要確認' : /チケット方式：/.test(t) ? 'チケット' : /Web方式/.test(t) ? 'Web' : '要確認', post: (t.match(/郵送（([^）]*)）/) || [])[1] || '' }; };
 const yokoOf = x => { const k = [x[3], x[4], x[5], x[6]].map(v => v || '').join('｜'); return (st.data.yoko || []).filter(r => [r.univ, r.fac, r.dep, r.way].map(v => v || '').join('｜') === k); };
 const avgNum = t => { const n = String(t).match(/\d+(?:\.\d+)?/g); return n ? n.slice(0, 2).reduce((a, b) => a + +b, 0) / Math.min(2, n.length) : NaN; };
 /* 難易度：受験校リストの偏差値・得点率が空なら、要項データ（河合塾の予想ボーダー）から補う */
@@ -1086,9 +1091,9 @@ function memoSave(i) {
 const PENCIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
 
 /* ---------- 要項の情報（要項比較と同じデータ） ---------- */
-const YORDER = ['出願期間', '試験日', '合格発表日', '入学手続締切日', '募集人員', '入学検定料', '試験科目・配点', '解答形式', '数学の範囲', '英語外部試験', '難易度（河合塾）', '前年実績', '第1段階選抜'];
+const YORDER = ['出願期間', '出願方法', '試験日', '合格発表日', '入学手続締切日', '募集人員', '入学検定料', '試験科目・配点', '解答形式', '数学の範囲', '英語外部試験', '難易度（河合塾）', '前年実績', '第1段階選抜'];
 const yItems = rows => [...new Set(rows.map(r => r.item))].filter(it => it !== '必要科目（判定用）').sort((a, b) => ((YORDER.indexOf(a) + 1) || 99) - ((YORDER.indexOf(b) + 1) || 99));
-const yPage = r => { const n = String(r.page || '').match(/\d+/); const base = r.pdf || r.url; return r.page ? `<a href="${esc(base)}${r.pdf && n ? '#page=' + n[0] : ''}" target="_blank" rel="noopener">p.${esc(r.page)}</a>` : ''; };
+const yPage = r => { const n = String(r.page || '').match(/\d+/); const base = r.pdf || r.url; return r.page ? `<a href="${esc(base)}${r.pdf && n ? '#page=' + n[0] : ''}" target="_blank" rel="noopener">p.${esc(String(r.page).replace(/^\s*p\.?\s*/i, ''))}</a>` : ''; };
 /* 年度の判定：全角数字・「2027年度」などの書き方の違いを吸収し、4桁の年が対象年度より前のときだけ「前年度以前」と表示 */
 const TY = () => +CFG.TARGET_YEAR || 2027;
 const yearOf = v => { const m = String(v ?? '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248)).match(/20\d\d/g); return m ? Math.max(...m.map(Number)) : null; };
@@ -1163,7 +1168,7 @@ function renderPlanDetail(o) {
   const x = o.x, ps = procState(x), ex = serialToDate(x[2]), tent = realTent(x), k = skey(x), trial = !!x.trial;
   $('#view').classList.add('plan-det');
   const procCard = `<section class="card"><h2>手続き <small>${ps.n}／${ps.list.length} 完了</small></h2><div class="bar"><i style="width:${ps.n / ps.list.length * 100}%"></i></div>
-    ${ps.list.map((p, i) => { const ml = trial ? [] : mailsOf(k, p.item), open = st.memoI === i; return `<div class="pw"><div class="prow"><button class="chk ${p.done ? 'd' : ''}" onclick="toggleProc(${i})"><i>${p.done ? '✓' : ''}</i><span>${esc(p.item)}</span><span class="r">${p.done ? `<span class="muted">${esc(String(p.done).slice(5).replace('-', '/'))} 完了</span>` : p.due ? `${md(p.due)} ${limTag(p.due)}` : '<span class="muted">期限未入力</span>'}</span></button>${trial ? '' : `<button class="pmb ${p.memo || ml.length ? 'has' : ''}" onclick="st.memoI=${open ? 'null' : i};render()" aria-label="メモとメール">${PENCIL}</button>`}</div>
+    ${ps.list.map((p, i) => { const ml = trial ? [] : mailsOf(k, p.item), open = st.memoI === i; return `<div class="pw"><div class="prow"><button class="chk ${p.done ? 'd' : ''}" onclick="toggleProc(${i})"><i>${p.done ? '✓' : ''}</i><span>${esc(p.item)}${p.hint ? `<small class="phint">${esc(p.hint)}</small>` : ''}</span><span class="r">${p.done ? `<span class="muted">${esc(String(p.done).slice(5).replace('-', '/'))} 完了</span>` : p.due ? `${md(p.due)} ${limTag(p.due)}` : '<span class="muted">期限未入力</span>'}</span></button>${trial ? '' : `<button class="pmb ${p.memo || ml.length ? 'has' : ''}" onclick="st.memoI=${open ? 'null' : i};render()" aria-label="メモとメール">${PENCIL}</button>`}</div>
       ${open ? `<div class="pmedit"><textarea id="pmText" rows="3" placeholder="メモ">${esc(p.memo || '')}</textarea><div><button onclick="memoSave(${i})">メモを保存</button><button class="plain" onclick="st.memoI=null;render()">閉じる</button></div>
         <div class="mledit"><b>${MAIL_IC}関連メール</b>${mailChips(ml, true)}<input id="mlUrl" inputmode="url" placeholder="Gmailのリンク、または検索する言葉"><input id="mlName" placeholder="名前（例：出願完了メール）"><div><button class="ghost" onclick="addMail(${i})">メールを追加</button><a class="btn ghost" href="${esc(gmailSearch(x[3] || ''))}" target="_blank" rel="noopener">Gmailで探す</a></div></div></div>`
       : `${p.memo ? `<div class="pmemo" onclick="st.memoI=${i};render()">${linkify(p.memo)}</div>` : ''}${ml.length ? `<div class="pml">${mailChips(ml)}</div>` : ''}`}</div>`; }).join('')}
@@ -1369,7 +1374,7 @@ function tblRow(c, y) {
   const fee = z2h(v('入学検定料') || x[19] || '').match(/\d{1,3}(?:,\d{3})+|\d{4,6}/);
   const exT = v('試験日');
   return { ...c, st: kState(c.k), ex: sd(exT, false, x[2]), exMulti: /[〜～~]|、/.test(exT), ad: sd(v('出願期間'), true, x[8]), an: sd(v('合格発表日'), false, x[10]), pr: sd(v('入学手続締切日'), false, x[11]),
-    cap: z2h(v('募集人員')).replace(/名$/, ''), mrange: v('数学の範囲'), pos: String(x[16] || ''), judge: String(x[14] || ''), local: String(x[7] || '') || v('地方試験'), dev, rate, h, subj, form: v('解答形式') || (h.mode === '共テのみ' ? '共テ（マーク）' : ''), eng: engT, bai, low, past, fee: fee ? fee[0].replace(/^(\d+)(\d{3})$/, '$1,$2') : '', states: c.states };
+    cap: z2h(v('募集人員')).replace(/名$/, ''), mrange: v('数学の範囲'), pos: String(x[16] || ''), judge: String(x[14] || ''), local: String(x[7] || '') || v('地方試験'), dev, rate, h, subj, form: v('解答形式') || (h.mode === '共テのみ' ? '共テ（マーク）' : ''), eng: engT, bai, low, past, fee: fee ? fee[0].replace(/^(\d+)(\d{3})$/, '$1,$2') : '', aw: awOf(v('出願方法')), states: c.states };
 }
 const TSORT = [['ex', '試験日順'], ['univ', '大学順'], ['dev', 'ボーダー順'], ['tot', '配点（計）順'], ['cap', '募集人員順']];
 const TFLT = [['mine', '決定・候補'], ['cmp', '＋比較中'], ['field', '志望系統'], ['all', 'すべて']];
@@ -1392,6 +1397,7 @@ function renderTbl(tabs) {
   const COLS = [ // [キー, 見出し, グループ, 並べ替えキー, セル]
     ['st', '状態', '', null, r => r.st === 'dec' ? '<b class="tk dec">決定</b>' : r.st === 'tent' ? '<b class="tk tent">候補</b>' : r.st === 'cmp' ? '<b class="tk cmp">比較</b>' : '<span class="nd">—</span>'],
     ['ex', '試験', '日程', 'ex', r => dm(r.ex) + (r.exMulti ? '<small>ほか</small>' : '')], ['ad', '出願〆', '日程', null, r => dm(r.ad)], ['an', '発表', '日程', null, r => dm(r.an)], ['pr', '手続〆', '日程', null, r => dm(r.pr)],
+    ['aw', '共テ成績', '出願方法', null, r => r.aw.m ? `<b class="tk aw${r.aw.m === 'Web' ? '' : r.aw.m === 'チケット' ? ' tkt' : ' unk'}">${r.aw.m === 'Web' ? 'Web連携' : r.aw.m}</b>` : '<span class="nd">—</span>'], ['post', '書類郵送', '出願方法', null, r => T(r.aw.post)],
     ['pos', '位置づけ', '本人', null, r => T(r.pos)], ['judge', '模試判定', '本人', null, r => T(r.judge, 'b')],
     ['cap', '募集', '', 'cap', r => T(r.cap)],
     ['dev', '偏差値', '河合塾ボーダー', 'dev', r => T(r.dev, 'b')], ['rate', '共テ%', '河合塾ボーダー', null, r => T(r.rate ? r.rate + '%' : '', 'b')],
