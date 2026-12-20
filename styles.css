@@ -452,3 +452,6 @@ details.adv .card{padding:8px 0 0}
 .ltbl tbody tr.nu>*{border-top:2px solid var(--sub)}
 .ltbl button.th{padding:0;font:inherit;color:inherit;background:none;border:0;width:100%;text-align:inherit}
 @media (max-width:600px){.ltbl th.fx{width:118px;min-width:118px;max-width:118px}.ltbl{max-height:calc(100dvh - 150px)}.ltctl .seg button{font-size:13px;padding:7px 0}}
+.ltbl .c-aw{width:72px;min-width:72px;max-width:72px}.ltbl .c-post{width:104px;min-width:104px;max-width:104px;font-size:11px}
+.ltbl .tk.aw{background:var(--ok-bg);color:var(--ok)}.ltbl .tk.aw.tkt{background:var(--warn-bg);color:var(--warn)}.ltbl .tk.aw.unk{background:#FDECEC;color:#C0392B}
+.chk small.phint{display:block;font-size:11.5px;color:var(--sub);margin-top:2px;line-height:1.4;text-decoration:none}
